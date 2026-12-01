@@ -1,0 +1,21 @@
+# Your collection data never goes to GitHub
+data/
+*.db
+*.db-journal
+photos/
+backups/
+
+# Local settings (may contain your password)
+.env
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

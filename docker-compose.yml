@@ -1,0 +1,17 @@
+# For the UGREEN NAS (Docker app > Project > Create, paste this in),
+# or any machine with Docker:  docker compose up -d --build
+services:
+  coin-inventory:
+    build: .
+    container_name: coin-inventory
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      - COIN_PASSWORD=change-me
+      - COIN_CURRENCY=$$
+      - TZ=America/New_York
+    volumes:
+      # Left side: the shared folder on the NAS that holds coins.db + photos.
+      # Check the real path in the UGREEN Files app (often /volume1/...).
+      - /volume1/docker/coin-inventory/data:/data
