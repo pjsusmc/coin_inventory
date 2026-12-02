@@ -6,11 +6,14 @@ use it from any browser: your PC, or your phone, where it can be installed like 
 
 - Track country, denomination, year, mint mark, variety, catalog #, grade,
   grading service + cert #, composition/weight, cost, value, location, tags, notes
+- Strike / finish (Business strike, Proof, Reverse Proof, Specimen, Burnished…) with a **Proofs** filter
 - Paper-money fields (serial #, signatures, Pick/Friedberg #)
 - Sets: a set is its own entry, and you can link individual pieces to it
 - Photos straight from the phone camera (obverse/reverse, slab, etc.), auto-rotated and resized
 - Owned / Wishlist / Sold status, with realized gain on sold items
-- Summary page: totals, cost vs. value, by type, by country, most valuable, metal content (troy oz)
+- Summary page: totals, cost vs. value, by type, by country, most valuable
+- **Live metal prices** (gold, silver, platinum, palladium, copper) with melt value per item and for the whole collection;
+  bullion can be set to follow the spot price automatically
 - Search and filters, CSV export/import (Excel), one-click full backup zip
 - Automatic daily database backup (last 30 kept)
 
@@ -102,11 +105,39 @@ Save it as CSV and use *Data* → **Import CSV**. Columns named like the export 
 Cost, Value, Metal, Weight, Grade, Service, Cert, Location, KM, Pick*.
 Type values: `coin`, `banknote` (or *paper money/note/currency*), `set`, `token`, `medal`, `bullion`, `other`.
 
+## Metal prices and melt value
+
+Spot prices come from [gold-api.com](https://gold-api.com) (free, no account or key). The app fetches them
+when it starts and every 30 minutes while it runs; the **Summary** page shows them with a **Refresh** button.
+If the internet is down the last prices are kept, and you can type a price in yourself with **Set**.
+
+For melt value, an item needs:
+- **Composition** containing the metal name: Silver, Gold, Platinum, Palladium, Copper
+  (Copper-Nickel, Bronze and Brass count as copper at 75% / 95% / 70% unless you enter a fineness)
+- **Weight** in grams (the whole coin) and **Fineness** (0.900, 0.999…; 900 or 99.9 are understood too)
+
+On the edit form, **Quick fill** sets these for common coins and bars (90% silver dimes to dollars,
+40% halves, war nickels, Silver/Gold Eagles, Maples, Krugerrands, pre-1933 US gold, generic bars, wheat cents…).
+The form then shows the melt value, with a **Use as value** button.
+
+To keep an item's value tied to the market (good for bullion), set **How is value set?** to
+**Follow spot price** and optionally a **Premium over melt %**. Its value then updates with every price refresh.
+Melt value is the raw metal at spot; a dealer will usually pay somewhat less, and numismatic coins are often worth more.
+
+`COIN_METAL_CURRENCY` in `.env` switches prices to another currency (EUR, GBP, CAD…).
+Keep it in step with `COIN_CURRENCY` (the symbol shown).
+
 ## Sets and values
 
 A set (e.g. a 1964 Proof Set, or a Morgan dollar album) is an entry with type **Set**.
-Pieces can be linked to it with **Part of set**. The totals add up every owned entry,
-so put a value **either** on the set **or** on its pieces, not both, or the set is counted twice.
+Pieces can be linked to it with **Part of set** (or **+ Add piece to this set** on the set's page).
+
+How the totals treat sets:
+- A set **with pieces linked** counts as those pieces, not as an extra piece.
+  One set holding 10 coins = 10 pieces, 1 set.
+- A set **with no pieces listed** (e.g. still sealed) counts as 1 piece.
+- If the set has its **own cost or value**, that's used and the pieces' costs or values are left out,
+  so nothing is counted twice. If the set has no value, the pieces' values are added up instead.
 
 ---
 
@@ -126,6 +157,7 @@ app/
   config.py      settings (.env / environment variables)
   db.py          SQLite schema and field list
   server.py      Flask JSON API, photos, import/export, backups
+  metals.py      spot prices (gold-api.com) and melt values
   static/        the web app (plain HTML/CSS/JS, no build step)
 run.py           starts the server (waitress)
 start.bat        Windows one-click start
@@ -143,5 +175,7 @@ Settings (in `.env` or environment):
 | `COIN_CURRENCY` | `$` | currency symbol |
 | `COIN_BACKUP_KEEP` | `30` | daily backups to keep |
 | `COIN_PHOTO_MAX_PX` | `2000` | longest side of stored photos |
+| `COIN_METAL_CURRENCY` | `USD` | currency for spot prices |
+| `COIN_METAL_REFRESH_MIN` | `30` | minutes between automatic price updates (0 = manual only) |
 
 Your collection data and `.env` are excluded from git by `.gitignore`.

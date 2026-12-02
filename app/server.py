@@ -12,7 +12,7 @@ from pathlib import Path
 from flask import (Flask, Response, abort, jsonify, request, send_file,
                    send_from_directory)
 
-from . import config
+from . import config, metals
 from .db import ITEM_FIELDS, NUMERIC_FIELDS, connect, get_db, init_db
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -21,6 +21,8 @@ THUMB_DIR.mkdir(parents=True, exist_ok=True)
 
 CATEGORIES = ["coin", "banknote", "set", "token", "medal", "bullion", "other"]
 STATUSES = ["owned", "wishlist", "sold"]
+STRIKES = ["Business strike", "Proof", "Reverse Proof", "Specimen", "Burnished",
+           "Enhanced Uncirculated", "Prooflike"]
 SORTABLE = {"title", "country", "denomination", "year", "grade", "category",
             "purchase_price", "current_value", "purchase_date", "created_at",
             "updated_at", "quantity"}
@@ -80,12 +82,23 @@ def clean_item(data, partial=False):
         raise BadRequest(f"category must be one of {CATEGORIES}")
     if "status" in out and out["status"] not in STATUSES:
         raise BadRequest(f"status must be one of {STATUSES}")
+    if out.get("strike"):
+        canon = {x.lower(): x for x in STRIKES}
+        canon.update({"business": "Business strike", "circulation": "Business strike",
+                      "pf": "Proof", "pr": "Proof", "rp": "Reverse Proof",
+                      "sp": "Specimen", "pl": "Prooflike"})
+        out["strike"] = canon.get(out["strike"].lower(), out["strike"])
+    if "value_source" in out:
+        out["value_source"] = out["value_source"] or "manual"
+        if out["value_source"] not in ("manual", "melt"):
+            raise BadRequest("value_source must be 'manual' or 'melt'")
     if out.get("quantity") is None and "quantity" in out:
         out["quantity"] = 1
     if not partial:
         out.setdefault("category", "coin")
         out.setdefault("status", "owned")
         out.setdefault("quantity", 1)
+        out.setdefault("value_source", "manual")
     return out
 
 
@@ -105,8 +118,10 @@ def auto_title(item):
     year = item.get("year", "")
     mm = item.get("mint_mark", "")
     ym = f"{year}-{mm}" if year and mm else (year or mm)
+    strike = item.get("strike", "")
+    strike = strike if strike and strike != "Business strike" else ""
     parts = [ym, item.get("series", ""), item.get("denomination", ""),
-             item.get("country", "")]
+             strike, item.get("country", "")]
     return " ".join(p for p in parts if p).strip() or "Untitled"
 
 
@@ -172,7 +187,7 @@ def thumb(name):
 @app.get("/api/config")
 def get_config():
     return jsonify(currency=config.CURRENCY, categories=CATEGORIES,
-                   statuses=STATUSES, fields=ITEM_FIELDS,
+                   statuses=STATUSES, strikes=STRIKES, fields=ITEM_FIELDS,
                    data_dir=str(config.DATA_DIR))
 
 
@@ -186,6 +201,13 @@ def list_items():
         if v:
             where.append(f"i.{f} = ?")
             params.append(v)
+    strike = request.args.get("strike")
+    if strike == "proofs":           # any kind of proof
+        where.append("i.strike LIKE ?")   # Proof, Reverse Proof (not Prooflike)
+        params.append("%proof")
+    elif strike:
+        where.append("i.strike = ?")
+        params.append(strike)
     if request.args.get("set_id"):
         where.append("i.set_id = ?")
         params.append(int(request.args["set_id"]))
@@ -193,7 +215,7 @@ def list_items():
         like = f"%{q}%"
         cols = ["title", "country", "denomination", "year", "mint_mark",
                 "variety", "series", "catalog_number", "serial_number",
-                "grade", "cert_number", "tags", "notes", "storage_location"]
+                "grade", "strike", "cert_number", "tags", "notes", "storage_location"]
         where.append("(" + " OR ".join(f"i.{c} LIKE ?" for c in cols) + ")")
         params += [like] * len(cols)
 
@@ -217,9 +239,11 @@ def list_items():
     """
     with get_db() as db:
         rows = db.execute(sql, params).fetchall()
+    prices = metals.load_prices()
     items = []
     for r in rows:
         d = row_to_dict(r)
+        d["melt_value"] = metals.melt_per_unit(d, prices)
         d["cover"] = f"/photos/thumbs/{d['cover']}" if d["cover"] else None
         items.append(d)
     return jsonify(items)
@@ -233,6 +257,12 @@ def get_item(item_id):
             abort(404)
         item = row_to_dict(row)
         item["photos"] = photo_list(db, item_id)
+        prices = metals.load_prices()
+        m = metals.metal_for(item["composition"])
+        item["melt_value"] = metals.melt_per_unit(item, prices)
+        item["pure_g"] = metals.pure_grams(item)
+        item["metal"] = metals.METALS[m[0]][0] if m else None
+        item["metal_symbol"] = m[0] if m else None
         item["pieces"] = [row_to_dict(r) for r in db.execute(
             "SELECT id, title, year, mint_mark, denomination, grade, quantity, "
             "current_value FROM items WHERE set_id=? ORDER BY year, id",
@@ -259,6 +289,7 @@ def create_item():
     daily_backup()
     with get_db() as db:
         new_id = _insert(db, item)
+    metals.apply_melt_values(item_id=new_id)
     return get_item(new_id), 201
 
 
@@ -281,6 +312,7 @@ def update_item(item_id):
             sets = ", ".join(f"{k}=?" for k in item)
             db.execute(f"UPDATE items SET {sets}, updated_at=datetime('now') "
                        "WHERE id=?", [*item.values(), item_id])
+    metals.apply_melt_values(item_id=item_id)
     return get_item(item_id)
 
 
@@ -400,46 +432,146 @@ def delete_photo(photo_id):
 # --------------------------------------------------------------------------
 # Stats and lookup lists
 # --------------------------------------------------------------------------
+def counted_owned(rows):
+    """Work out what each owned item adds to the totals, so sets aren't
+    double counted:
+      - a set that has pieces linked to it is a container: it adds 0 pieces
+        (its pieces are counted instead);
+      - if the set has its own cost (or value), that's used and its pieces'
+        costs (or values) are left out; if not, the pieces' amounts count.
+    Adds keys: n_pieces, n_cost, n_value, container."""
+    items = [dict(r) for r in rows]
+    by_id = {it["id"]: it for it in items}
+    has_children = {it["set_id"] for it in items if it["set_id"] in by_id}
+    for it in items:
+        qty = it["quantity"] or 1
+        parent = by_id.get(it["set_id"])
+        it["container"] = it["category"] == "set" and it["id"] in has_children
+        it["n_pieces"] = 0 if it["container"] else qty
+        it["n_cost"] = (None if it["purchase_price"] is None or
+                        (parent and parent["purchase_price"] is not None)
+                        else qty * it["purchase_price"])
+        it["n_value"] = (None if it["current_value"] is None or
+                         (parent and parent["current_value"] is not None)
+                         else qty * it["current_value"])
+    return items
+
+
 @app.get("/api/stats")
 def stats():
     with get_db() as db:
-        total = row_to_dict(db.execute("""
-            SELECT COUNT(*) AS entries,
-                   COALESCE(SUM(quantity),0) AS pieces,
-                   COALESCE(SUM(quantity*purchase_price),0) AS cost,
-                   COALESCE(SUM(quantity*current_value),0) AS value
-            FROM items WHERE status='owned'""").fetchone())
-        by_cat = [row_to_dict(r) for r in db.execute("""
-            SELECT category, COUNT(*) AS entries, SUM(quantity) AS pieces,
-                   COALESCE(SUM(quantity*purchase_price),0) AS cost,
-                   COALESCE(SUM(quantity*current_value),0) AS value
-            FROM items WHERE status='owned' GROUP BY category
-            ORDER BY value DESC""")]
-        by_country = [row_to_dict(r) for r in db.execute("""
-            SELECT COALESCE(NULLIF(country,''),'(none)') AS country,
-                   SUM(quantity) AS pieces,
-                   COALESCE(SUM(quantity*current_value),0) AS value
-            FROM items WHERE status='owned' GROUP BY 1
-            ORDER BY pieces DESC LIMIT 15""")]
-        top = [row_to_dict(r) for r in db.execute("""
-            SELECT id, title, quantity, current_value,
-                   quantity*current_value AS total
-            FROM items WHERE status='owned' AND current_value IS NOT NULL
-            ORDER BY total DESC LIMIT 10""")]
+        owned = counted_owned(db.execute(
+            "SELECT * FROM items WHERE status='owned'").fetchall())
+    total = {"entries": len(owned),
+             "pieces": sum(i["n_pieces"] for i in owned),
+             "sets": sum(i["quantity"] or 1 for i in owned if i["category"] == "set"),
+             "cost": round(sum(i["n_cost"] or 0 for i in owned), 2),
+             "value": round(sum(i["n_value"] or 0 for i in owned), 2)}
+    cats, countries = {}, {}
+    for i in owned:
+        c = cats.setdefault(i["category"], {"category": i["category"], "entries": 0,
+                                            "pieces": 0, "cost": 0.0, "value": 0.0})
+        c["entries"] += 1
+        # In the by-type table a set row counts sets; other rows count pieces.
+        c["pieces"] += (i["quantity"] or 1) if i["category"] == "set" else i["n_pieces"]
+        c["cost"] += i["n_cost"] or 0
+        c["value"] += i["n_value"] or 0
+        k = i["country"] or "(none)"
+        co = countries.setdefault(k, {"country": k, "pieces": 0, "value": 0.0})
+        co["pieces"] += i["n_pieces"]
+        co["value"] += i["n_value"] or 0
+    strikes = {}
+    for i in owned:
+        if i["category"] == "banknote" or i["container"]:
+            continue
+        k = i["strike"] or "Not set"
+        st = strikes.setdefault(k, {"strike": k, "pieces": 0, "value": 0.0})
+        st["pieces"] += i["n_pieces"]
+        st["value"] += i["n_value"] or 0
+    by_strike = sorted(strikes.values(), key=lambda x: -x["pieces"])
+    by_cat = sorted(cats.values(), key=lambda c: (-c["value"], -c["pieces"]))
+    by_country = sorted(countries.values(), key=lambda c: -c["pieces"])[:15]
+    top = sorted(({"id": i["id"], "title": i["title"], "quantity": i["quantity"],
+                   "current_value": i["current_value"], "total": i["n_value"]}
+                  for i in owned if i["n_value"]), key=lambda t: -t["total"])[:10]
+    with get_db() as db:
         counts = row_to_dict(db.execute("""
             SELECT SUM(status='wishlist') AS wishlist, SUM(status='sold') AS sold,
                    COALESCE(SUM(CASE WHEN status='sold'
                         THEN quantity*(sold_price - COALESCE(purchase_price,0))
                         END),0) AS realized
             FROM items""").fetchone())
-        metal = [row_to_dict(r) for r in db.execute("""
-            SELECT composition,
-                   SUM(quantity*weight_g*COALESCE(fineness,1)) AS pure_g
-            FROM items WHERE status='owned' AND weight_g IS NOT NULL
-              AND composition != ''
-            GROUP BY composition ORDER BY pure_g DESC""")]
+    # Metal: a set's own weight is ignored when its pieces are listed.
+    owned_metal = [i for i in owned if i["weight_g"] is not None
+                   and i["composition"] and not i["container"]]
+    prices = metals.load_prices()
+    by_metal = {}
+    for it in owned_metal:
+        m = metals.metal_for(it["composition"])
+        g = metals.pure_grams(it)
+        if not m or g is None:
+            continue
+        sym = m[0]
+        entry = by_metal.setdefault(sym, {
+            "symbol": sym, "metal": metals.METALS[sym][0],
+            "unit": metals.METALS[sym][2], "pure_g": 0.0, "pieces": 0,
+            "melt_value": 0.0,
+            "price": (prices.get(sym) or {}).get("price")})
+        qty = it["quantity"] or 1
+        entry["pure_g"] += g * qty
+        entry["pieces"] += qty
+        mv = metals.melt_per_unit(it, prices)
+        if mv is not None:
+            entry["melt_value"] += mv * qty
+    metal = sorted(by_metal.values(), key=lambda e: -e["melt_value"])
+    for e in metal:
+        e["units"] = e["pure_g"] / metals.METALS[e["symbol"]][1]
+        e["melt_value"] = round(e["melt_value"], 2)
     return jsonify(total=total, by_category=by_cat, by_country=by_country,
-                   top=top, other=counts, metal=metal)
+                   top=top, other=counts, metal=metal, by_strike=by_strike,
+                   melt_total=round(sum(e["melt_value"] for e in metal), 2))
+
+
+# --------------------------------------------------------------------------
+# Metal spot prices
+# --------------------------------------------------------------------------
+def metals_payload(prices, errors=None):
+    out = []
+    for sym, (name, grams, unit) in metals.METALS.items():
+        p = prices.get(sym) or {}
+        out.append({"symbol": sym, "name": name, "unit": unit,
+                    "price": p.get("price"), "currency": p.get("currency"),
+                    "updated_at": p.get("updated_at"),
+                    "fetched_at": p.get("fetched_at"),
+                    "source": p.get("source"),
+                    "per_gram": p["price"] / grams if p.get("price") else None})
+    return {"prices": out, "currency": config.METAL_CURRENCY,
+            "errors": errors or [], "refresh_minutes": config.METAL_REFRESH_MIN}
+
+
+@app.get("/api/metals")
+def get_metals():
+    return jsonify(metals_payload(metals.load_prices()))
+
+
+@app.post("/api/metals/refresh")
+def refresh_metals():
+    prices, errors = metals.refresh_prices()
+    return jsonify(metals_payload(prices, errors))
+
+
+@app.put("/api/metals/<symbol>")
+def set_metal_price(symbol):
+    symbol = symbol.upper()
+    if symbol not in metals.METALS:
+        abort(404)
+    try:
+        price = float(str((request.get_json(force=True) or {}).get("price"))
+                      .replace(",", "").replace("$", ""))
+        assert price > 0
+    except (ValueError, TypeError, AssertionError):
+        raise BadRequest("Enter a price greater than 0")
+    return jsonify(metals_payload(metals.set_manual_price(symbol, price)))
 
 
 @app.get("/api/options")
@@ -504,7 +636,8 @@ def import_csv():
                "value": "current_value", "location": "storage_location",
                "km": "catalog_number", "pick": "catalog_number",
                "weight": "weight_g", "metal": "composition",
-               "service": "grading_service", "cert": "cert_number"}
+               "service": "grading_service", "cert": "cert_number",
+               "finish": "strike", "strike_type": "strike"}
     added, errors = 0, []
     daily_backup()
     with get_db() as db:
@@ -567,4 +700,5 @@ def info():
 def create_app():
     init_db()
     daily_backup()
+    metals.start_background_refresh()
     return app

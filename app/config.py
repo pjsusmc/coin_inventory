@@ -9,6 +9,9 @@ COIN_PORT       Port, default 8765.
 COIN_PASSWORD   Optional. If set, the app asks for this password
                 (username can be anything).
 COIN_CURRENCY   Display currency symbol, default "$".
+COIN_METAL_CURRENCY   Currency for metal spot prices (USD, EUR, GBP, CAD...).
+COIN_METAL_REFRESH_MIN  Minutes between automatic spot price updates
+                (default 30; 0 turns automatic updates off).
 """
 import os
 from pathlib import Path
@@ -47,6 +50,8 @@ HOST = os.environ.get("COIN_HOST", "0.0.0.0")
 PORT = int(os.environ.get("COIN_PORT", "8765"))
 PASSWORD = os.environ.get("COIN_PASSWORD", "")
 CURRENCY = os.environ.get("COIN_CURRENCY", "$")
+METAL_CURRENCY = (os.environ.get("COIN_METAL_CURRENCY") or "USD").upper()
+METAL_REFRESH_MIN = float(os.environ.get("COIN_METAL_REFRESH_MIN") or 30)
 
 # Keep this many automatic daily backups.
 BACKUP_KEEP = int(os.environ.get("COIN_BACKUP_KEEP", "30"))

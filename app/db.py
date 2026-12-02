@@ -9,7 +9,7 @@ from contextlib import contextmanager
 
 from .config import DB_PATH
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 # Every editable item column, in display order. Keep this list in sync with
 # the CREATE TABLE below; the API uses it to whitelist fields.
@@ -28,6 +28,7 @@ ITEM_FIELDS = [
     "fineness",        # e.g. 0.900
     "serial_number",   # banknotes
     "signatures",      # banknotes
+    "strike",          # Business strike, Proof, Reverse Proof, Specimen...
     "grade",           # e.g. MS-65, VF-20, PMG 64 EPQ
     "grading_service", # Raw, PCGS, NGC, ANACS, ICG, PMG, CGA...
     "cert_number",
@@ -35,7 +36,9 @@ ITEM_FIELDS = [
     "purchase_price",  # per unit
     "purchase_date",
     "purchase_source",
-    "current_value",   # per unit, your estimate
+    "current_value",   # per unit, your estimate (or melt-based, see below)
+    "value_source",    # 'manual' or 'melt' (value follows spot price)
+    "melt_premium_pct",# % over melt when value_source='melt' (e.g. 8 for +8%)
     "value_date",
     "storage_location",
     "set_id",          # optional: the "set" item this piece belongs to
@@ -47,7 +50,7 @@ ITEM_FIELDS = [
 ]
 
 NUMERIC_FIELDS = {"weight_g", "fineness", "quantity", "purchase_price",
-                  "current_value", "sold_price", "set_id"}
+                  "current_value", "sold_price", "set_id", "melt_premium_pct"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -68,6 +71,7 @@ CREATE TABLE IF NOT EXISTS items (
     fineness         REAL,
     serial_number    TEXT DEFAULT '',
     signatures       TEXT DEFAULT '',
+    strike           TEXT DEFAULT '',
     grade            TEXT DEFAULT '',
     grading_service  TEXT DEFAULT '',
     cert_number      TEXT DEFAULT '',
@@ -76,6 +80,8 @@ CREATE TABLE IF NOT EXISTS items (
     purchase_date    TEXT DEFAULT '',
     purchase_source  TEXT DEFAULT '',
     current_value    REAL,
+    value_source     TEXT NOT NULL DEFAULT 'manual',
+    melt_premium_pct REAL,
     value_date       TEXT DEFAULT '',
     storage_location TEXT DEFAULT '',
     set_id           INTEGER REFERENCES items(id) ON DELETE SET NULL,
@@ -100,7 +106,39 @@ CREATE TABLE IF NOT EXISTS photos (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_photos_item ON photos(item_id);
+
+CREATE TABLE IF NOT EXISTS metal_prices (
+    symbol     TEXT PRIMARY KEY,   -- XAU, XAG, XPT, XPD, HG
+    price      REAL NOT NULL,      -- per troy oz (copper: per lb)
+    currency   TEXT NOT NULL DEFAULT 'USD',
+    updated_at TEXT DEFAULT '',    -- market timestamp from the source
+    fetched_at TEXT DEFAULT '',    -- when we fetched it (UTC)
+    source     TEXT DEFAULT ''     -- 'gold-api.com' or 'manual'
+);
 """
+
+# Columns added after the first release: (table, column, definition).
+# init_db() adds any that are missing, so older databases upgrade in place.
+MIGRATIONS = [
+    ("items", "value_source", "TEXT NOT NULL DEFAULT 'manual'"),
+    ("items", "melt_premium_pct", "REAL"),
+    ("items", "strike", "TEXT DEFAULT ''"),
+]
+
+
+# One-time fixes run right after a column is first added.
+AFTER_MIGRATION = {
+    # Fill in Strike for proofs entered before the field existed.
+    "strike": [
+        "UPDATE items SET strike='Reverse Proof' WHERE category != 'banknote' AND "
+        "(variety LIKE '%reverse proof%' OR tags LIKE '%reverse proof%' "
+        " OR title LIKE '%reverse proof%')",
+        "UPDATE items SET strike='Proof' WHERE strike='' AND category != 'banknote' AND "
+        "(UPPER(TRIM(grade)) LIKE 'PR%' OR UPPER(TRIM(grade)) LIKE 'PF%' "
+        " OR variety LIKE '%proof%' OR tags LIKE '%proof%' OR title LIKE '%proof%') "
+        "AND category != 'set'",
+    ],
+}
 
 
 def connect():
@@ -127,7 +165,14 @@ def get_db():
 def init_db():
     with get_db() as db:
         db.executescript(SCHEMA)
+        for table, col, definition in MIGRATIONS:
+            cols = {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}
+            if col not in cols:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {definition}")
+                for sql in AFTER_MIGRATION.get(col, []):
+                    db.execute(sql)
         db.execute(
-            "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
+            "INSERT INTO meta(key, value) VALUES ('schema_version', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (str(SCHEMA_VERSION),),
         )

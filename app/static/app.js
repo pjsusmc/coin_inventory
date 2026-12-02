@@ -30,6 +30,90 @@ function money(n, opts = {}) {
     minimumFractionDigits: opts.whole ? 0 : 2, maximumFractionDigits: opts.whole ? 0 : 2 });
   return (v < 0 ? "−" : "") + state.config.currency + s;
 }
+/* ---- metals: mirrors app/metals.py ---- */
+const METAL_RULES = [["palladium", "XPD", 1], ["platinum", "XPT", 1], ["gold", "XAU", 1], ["silver", "XAG", 1],
+  ["copper-nickel", "HG", .75], ["copper nickel", "HG", .75], ["cupronickel", "HG", .75], ["cupro-nickel", "HG", .75],
+  ["bronze", "HG", .95], ["brass", "HG", .7], ["copper", "HG", 1]];
+const METAL_GRAMS = { XAU: 31.1034768, XAG: 31.1034768, XPT: 31.1034768, XPD: 31.1034768, HG: 453.59237 };
+const METAL_ABBR = { XAU: "Au", XAG: "Ag", XPT: "Pt", XPD: "Pd", HG: "Cu" };
+function metalFor(comp) {
+  const c = String(comp || "").toLowerCase();
+  if (!c) return null;
+  const r = METAL_RULES.find(([w]) => c.includes(w));
+  return r ? { symbol: r[1], fine: r[2] } : null;
+}
+function meltEach(comp, weight, fineness, priceMap) {
+  const m = metalFor(comp), w = parseFloat(weight);
+  if (!m || !w) return null;
+  let f = fineness === "" || fineness == null ? m.fine : parseFloat(fineness);
+  if (isNaN(f)) f = m.fine;
+  if (f > 1) f = f > 100 ? f / 1000 : f / 100;
+  const p = priceMap[m.symbol];
+  if (!p) return { symbol: m.symbol, pure: w * f, value: null };
+  return { symbol: m.symbol, pure: w * f, value: Math.round(w * f / METAL_GRAMS[m.symbol] * p * 100) / 100 };
+}
+function priceMap(metalsResp) {
+  const out = {};
+  for (const p of metalsResp.prices) if (p.price) out[p.symbol] = p.price;
+  return out;
+}
+function ago(iso) {
+  if (!iso) return "never";
+  const mins = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (isNaN(mins)) return iso;
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  if (mins < 60 * 24) return `${Math.round(mins / 60)}h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+function spotPrice(p) {
+  return p.price == null ? "—" : money(p.price) + (p.unit === "lb" ? "/lb" : "/oz");
+}
+// Standard weights & fineness. Fills composition, weight (g) and fineness.
+const PRESETS = [
+  ["US silver (90%)", [
+    ["Dime 1892–1964 (Barber, Mercury, Roosevelt)", "Silver", 2.5, 0.9],
+    ["Quarter 1892–1964 (Barber, Standing Liberty, Washington)", "Silver", 6.25, 0.9],
+    ["Half dollar 1892–1964 (Barber, Walking Liberty, Franklin, 1964 Kennedy)", "Silver", 12.5, 0.9],
+    ["Morgan / Peace dollar", "Silver", 26.73, 0.9],
+  ]],
+  ["US silver (40% / 35%)", [
+    ["Kennedy half 1965–1970 (40%)", "Silver", 11.5, 0.4],
+    ["Eisenhower dollar, silver (40%)", "Silver", 24.59, 0.4],
+    ["War nickel 1942–1945 (35%)", "Silver", 5.0, 0.35],
+  ]],
+  ["Silver bullion", [
+    ["American Silver Eagle 1 oz", "Silver", 31.103, 0.999],
+    ["Canadian Maple Leaf 1 oz silver", "Silver", 31.11, 0.9999],
+    ["Generic 1 oz round / bar (.999)", "Silver", 31.1035, 0.999],
+    ["10 oz bar (.999)", "Silver", 311.035, 0.999],
+    ["1 kg bar (.999)", "Silver", 1000, 0.999],
+  ]],
+  ["Gold", [
+    ["American Gold Eagle 1 oz", "Gold", 33.931, 0.9167],
+    ["American Gold Eagle 1/2 oz", "Gold", 16.966, 0.9167],
+    ["American Gold Eagle 1/4 oz", "Gold", 8.483, 0.9167],
+    ["American Gold Eagle 1/10 oz", "Gold", 3.393, 0.9167],
+    ["American Gold Buffalo 1 oz", "Gold", 31.108, 0.9999],
+    ["Canadian Maple Leaf 1 oz gold", "Gold", 31.11, 0.9999],
+    ["Krugerrand 1 oz", "Gold", 33.93, 0.9167],
+    ["$20 Double Eagle (pre-1933)", "Gold", 33.436, 0.9],
+    ["$10 Eagle (pre-1933)", "Gold", 16.718, 0.9],
+    ["$5 Half Eagle (pre-1933)", "Gold", 8.359, 0.9],
+    ["$2.50 Quarter Eagle (pre-1933)", "Gold", 4.18, 0.9],
+    ["Generic 1 oz gold bar (.9999)", "Gold", 31.1035, 0.9999],
+  ]],
+  ["Platinum / palladium", [
+    ["American Platinum Eagle 1 oz", "Platinum", 31.12, 0.9995],
+    ["Generic 1 oz platinum (.9995)", "Platinum", 31.1035, 0.9995],
+    ["Generic 1 oz palladium (.9995)", "Palladium", 31.1035, 0.9995],
+  ]],
+  ["Copper / nickel", [
+    ["Lincoln cent 1909–1982 (95% copper)", "Copper", 3.11, 0.95],
+    ["Jefferson nickel (non-war, 75% copper)", "Copper-Nickel", 5.0, 0.75],
+  ]],
+];
+
 function num(n) { return Number(n || 0).toLocaleString(); }
 function toast(msg) {
   const t = $("#toast");
@@ -110,9 +194,11 @@ async function renderList() {
       ${cats.map(c => `<button class="chip ${L.category===c?"on":""}" data-cat="${c}">${CAT_LABEL[c]}</button>`).join("")}
       <span style="width:12px;flex:none"></span>
       ${state.config.statuses.map(s => `<button class="chip ${L.status===s?"on":""}" data-status="${s}">${STATUS_LABEL[s]}</button>`).join("")}
+      <button class="chip ${L.strike==="proofs"?"on":""}" id="prooftoggle" title="Proof and reverse proof coins">Proofs</button>
       <button class="chip ${L.grid?"on":""}" id="gridtoggle" title="Photo grid">▦ Grid</button>
     </div>
     <div class="summary-line" id="sumline"></div>
+    <a class="spotline" id="spotline" href="#/stats"></a>
     <div id="results"><div class="loading">Loading…</div></div>
     <div class="desktop-only" style="margin-top:18px"><a class="btn primary" href="#/new">+ Add item</a></div>`;
 
@@ -132,22 +218,38 @@ async function renderList() {
   $$("[data-status]").forEach(b => b.addEventListener("click", () => {
     L.status = L.status === b.dataset.status ? "" : b.dataset.status; save(); renderList(); }));
   $("#gridtoggle").addEventListener("click", () => { L.grid = !L.grid; save(); renderList(); });
+  $("#prooftoggle").addEventListener("click", () => { L.strike = L.strike === "proofs" ? "" : "proofs"; save(); renderList(); });
   await loadResults();
+  api("/api/metals").then(m => {
+    const el = $("#spotline");
+    const shown = m.prices.filter(p => p.price && p.symbol !== "HG");
+    if (!el || !shown.length) return;
+    const newest = shown.map(p => p.fetched_at).sort().pop();
+    el.innerHTML = shown.map(p => `<span><b>${METAL_ABBR[p.symbol]}</b> ${money(p.price)}</span>`).join("") +
+      `<span class="muted">${ago(newest)}</span>`;
+  }).catch(() => {});
 }
 
 async function loadResults() {
   const L = state.list;
   const p = new URLSearchParams();
-  for (const k of ["q", "category", "status", "sort", "dir"]) if (L[k]) p.set(k, L[k]);
+  for (const k of ["q", "category", "status", "strike", "sort", "dir"]) if (L[k]) p.set(k, L[k]);
   const items = await api("/api/items?" + p);
   const box = $("#results");
   if (!box) return;
-  const pieces = items.reduce((a, i) => a + (i.quantity || 0), 0);
-  const value = items.reduce((a, i) => a + (i.quantity || 0) * (i.current_value || 0), 0);
+  // Same rules as the Summary page: a set with pieces listed counts as its
+  // pieces, and a set's own value replaces its pieces' values.
+  const byId = Object.fromEntries(items.map(i => [i.id, i]));
+  let pieces = 0, value = 0;
+  for (const i of items) {
+    const qty = i.quantity || 1, parent = byId[i.set_id];
+    if (!(i.category === "set" && i.piece_count > 0)) pieces += qty;
+    if (i.current_value != null && !(parent && parent.current_value != null)) value += qty * i.current_value;
+  }
   $("#sumline").textContent = `${num(items.length)} entries · ${num(pieces)} pieces · ${money(value, { whole: true })} est. value`;
   if (!items.length) {
     box.innerHTML = `<div class="empty"><img src="/icon.svg" alt="">
-      ${L.q || L.category ? "Nothing matches those filters." : "Your collection is empty. Add your first coin, note or set."}
+      ${L.q || L.category || L.strike ? "Nothing matches those filters." : "Your collection is empty. Add your first coin, note or set."}
       <div style="margin-top:14px"><a class="btn primary" href="#/new">+ Add item</a></div></div>`;
     return;
   }
@@ -166,9 +268,11 @@ function card(it) {
         it.category === "set" && it.piece_count ? it.piece_count + " pieces" : ""].filter(Boolean).join(" · "))}</div>
       <div class="foot">
         <span>${g ? `<span class="badge">${esc(g)}</span>` : `<span class="badge muted">${CAT_ONE[it.category]}</span>`}
+          ${it.strike && it.strike !== "Business strike" ? `<span class="badge strike">${esc(it.strike)}</span>` : ""}
           ${it.quantity > 1 ? `<span class="badge muted">×${it.quantity}</span>` : ""}
           ${it.status !== "owned" ? `<span class="badge muted">${STATUS_LABEL[it.status]}</span>` : ""}</span>
-        <span class="value">${total != null ? money(total) : ""}</span>
+        <span class="value">${total != null ? money(total)
+          : it.melt_value != null ? `<span class="muted">melt ${money(it.melt_value * (it.quantity || 1))}</span>` : ""}</span>
       </div>
     </div></a>`;
 }
@@ -180,7 +284,7 @@ const FACTS = [
   ["series", "Series / type"], ["variety", "Variety / error"], ["catalog_number", "Catalog #"],
   ["serial_number", "Serial #"], ["signatures", "Signatures"],
   ["composition", "Composition"], ["weight_g", "Weight", v => v + " g"], ["fineness", "Fineness"],
-  ["grade", "Grade"], ["grading_service", "Grading service"], ["cert_number", "Cert #"],
+  ["strike", "Strike / finish"], ["grade", "Grade"], ["grading_service", "Grading service"], ["cert_number", "Cert #"],
   ["quantity", "Quantity"], ["purchase_date", "Purchased"], ["purchase_source", "Bought from"],
   ["value_date", "Value as of"], ["sold_price", "Sold for", v => money(v)], ["sold_date", "Sold on"],
   ["storage_location", "Stored in"], ["tags", "Tags"],
@@ -195,6 +299,15 @@ async function renderDetail(id) {
   const val = it.current_value != null ? it.current_value * qty : null;
   const gain = cost != null && val != null ? val - cost : null;
   const pct = gain != null && cost ? (gain / cost) * 100 : null;
+  const melt = it.melt_value != null ? it.melt_value * qty : null;
+  const metalFacts = [];
+  if (it.pure_g != null) {
+    const unit = it.metal_symbol === "HG" ? ["lb", 453.59237, 4] : ["oz t", 31.1034768, 4];
+    metalFacts.push([`Pure ${it.metal.toLowerCase()} (each)`,
+      `${it.pure_g.toFixed(3)} g · ${(it.pure_g / unit[1]).toFixed(unit[2])} ${unit[0]}`]);
+  }
+  if (it.value_source === "melt") metalFacts.push(["Value set by",
+    `Spot price${it.melt_premium_pct ? ` + ${it.melt_premium_pct}% premium` : ""} (updates automatically)`]);
 
   view.innerHTML = `
     ${it.set_id ? `<a class="crumb" href="#/item/${it.set_id}">← Part of ${esc(it.set_title || "set")}</a>` : `<a class="crumb" href="#/">← Collection</a>`}
@@ -212,13 +325,15 @@ async function renderDetail(id) {
         </div>
       </div>
       <div>
-        <div class="money">
+        <div class="money ${melt != null ? "four" : ""}">
           <div><small>Cost${qty > 1 ? " (total)" : ""}</small><b>${money(cost)}</b></div>
           <div><small>Value${qty > 1 ? " (total)" : ""}</small><b>${money(val)}</b></div>
           <div><small>Gain</small><b class="${gain > 0 ? "up" : gain < 0 ? "down" : ""}">${gain != null ? money(gain) : "—"}${pct != null ? ` <small style="display:inline">${pct.toFixed(0)}%</small>` : ""}</b></div>
+          ${melt != null ? `<div title="Metal content at today's spot price"><small>Melt${qty > 1 ? " (total)" : ""}</small><b>${money(melt)}</b></div>` : ""}
         </div>
         <div class="facts"><dl>${FACTS.filter(([k]) => it[k] !== null && it[k] !== "" && it[k] !== undefined)
-          .map(([k, l, f]) => `<dt>${l}</dt><dd>${esc(f ? f(it[k]) : it[k])}</dd>`).join("")}</dl></div>
+          .map(([k, l, f]) => `<dt>${l}</dt><dd>${esc(f ? f(it[k]) : it[k])}</dd>`).join("")}
+          ${metalFacts.map(([l, v]) => `<dt>${esc(l)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></div>
         ${it.notes ? `<h2>Notes</h2><div class="notes">${esc(it.notes)}</div>` : ""}
         ${it.category === "set" ? `
           <h2>Pieces in this set (${it.pieces.length})</h2>
@@ -325,12 +440,14 @@ const FORM = [
     ["signatures", "Signatures", "text", { cats: ["banknote"] }],
   ], ["banknote"]],
   ["Material", [
+    ["preset", "Quick fill from a common coin or bar", "preset", { wide: 1, cats: ["coin", "bullion", "token", "medal", "set", "other"] }],
     ["composition", "Composition", "list", { notLabel: "Paper / polymer" }],
     ["weight_g", "Weight (grams)", "number", { step: "any", cats: ["coin", "bullion", "token", "medal", "other"] }],
     ["fineness", "Fineness", "number", { step: "any", ph: "e.g. 0.900, 0.999", cats: ["coin", "bullion", "token", "medal", "other"] }],
   ]],
   ["Grade", [
-    ["grade", "Grade", "list", { ph: "e.g. MS-65, VF-30, 64 EPQ" }],
+    ["strike", "Strike / finish", "strike", { cats: ["coin", "token", "medal", "bullion", "set", "other"] }],
+    ["grade", "Grade", "list", { ph: "e.g. MS-65, PR-69 DCAM, VF-30" }],
     ["grading_service", "Grading service", "list"],
     ["cert_number", "Cert #", "text"],
   ]],
@@ -339,7 +456,10 @@ const FORM = [
     ["purchase_price", "Cost (each)", "number", { step: "0.01" }],
     ["purchase_date", "Purchase date", "date"],
     ["purchase_source", "Bought from", "list", { ph: "Dealer, show, eBay, inherited…" }],
+    ["value_source", "How is value set?", "valuesource"],
+    ["melt_premium_pct", "Premium over melt (%)", "number", { step: "any", ph: "e.g. 5, or blank for 0", vs: "melt" }],
     ["current_value", "Value (each)", "number", { step: "0.01" }],
+    ["meltpreview", "", "meltpreview", { wide: 1 }],
     ["value_date", "Value as of", "date"],
     ["sold_price", "Sold for (each)", "number", { step: "0.01", status: "sold" }],
     ["sold_date", "Sold on", "date", { status: "sold" }],
@@ -354,8 +474,9 @@ const FORM = [
 
 async function renderForm(id, params = new URLSearchParams()) {
   view.innerHTML = `<div class="loading">Loading…</div>`;
-  const [opts, it] = await Promise.all([
+  const [opts, metalsResp, it] = await Promise.all([
     loadOptions(true),
+    api("/api/metals").catch(() => ({ prices: [] })),
     id ? api(`/api/items/${id}`) : Promise.resolve({
       category: params.get("cat") || (params.get("set") ? "coin" : (state.list.category || "coin")),
       status: state.list.status === "wishlist" ? "wishlist" : "owned",
@@ -367,13 +488,26 @@ async function renderForm(id, params = new URLSearchParams()) {
     const v = it[f] ?? "";
     let ctl;
     if (type === "textarea") ctl = `<textarea name="${f}" id="f-${f}">${esc(v)}</textarea>`;
+    else if (type === "preset") ctl = `<select id="f-preset"><option value="">Choose to fill composition, weight and fineness…</option>
+        ${PRESETS.map(([g, list], gi) => `<optgroup label="${esc(g)}">${list.map((p, pi) =>
+          `<option value="${gi}:${pi}">${esc(p[0])}</option>`).join("")}</optgroup>`).join("")}</select>`;
+    else if (type === "strike") {
+      const list = [...state.config.strikes];
+      if (v && !list.includes(v)) list.push(v);
+      ctl = `<select name="strike" id="f-strike"><option value="">— not set —</option>
+        ${list.map(x => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`;
+    }
+    else if (type === "valuesource") ctl = `<select name="value_source" id="f-value_source">
+        <option value="manual" ${v !== "melt" ? "selected" : ""}>I'll enter it</option>
+        <option value="melt" ${v === "melt" ? "selected" : ""}>Follow spot price (melt + premium)</option></select>`;
+    else if (type === "meltpreview") return `<div class="field wide melt-preview" id="meltpreview"></div>`;
     else if (type === "set") ctl = `<select name="set_id" id="f-set_id"><option value="">— none —</option>
         ${opts.sets.filter(s => s.id !== id).map(s => `<option value="${s.id}" ${+v === s.id ? "selected" : ""}>${esc(s.title)}</option>`).join("")}</select>`;
     else ctl = `<input name="${f}" id="f-${f}" type="${type === "list" ? "text" : type}" value="${esc(v)}"
         ${type === "list" ? `list="dl-${f}" autocomplete="off"` : ""}
         ${o.ph ? `placeholder="${esc(o.ph)}"` : ""} ${o.step ? `step="${o.step}"` : ""} ${o.min ? `min="${o.min}"` : ""}
         ${type === "number" ? `inputmode="decimal"` : ""}>`;
-    return `<div class="field ${o.wide ? "wide" : ""}" data-field="${f}" ${o.cats ? `data-cats="${o.cats.join(" ")}"` : ""} ${o.status ? `data-status="${o.status}"` : ""}>
+    return `<div class="field ${o.wide ? "wide" : ""}" data-field="${f}" ${o.cats ? `data-cats="${o.cats.join(" ")}"` : ""} ${o.vs ? `data-vs="${o.vs}"` : ""} ${o.status ? `data-status="${o.status}"` : ""}>
       <label for="f-${f}">${esc(label)}</label>${ctl}${type === "list" ? dl(f) : ""}</div>`;
   };
 
@@ -422,6 +556,44 @@ async function renderForm(id, params = new URLSearchParams()) {
   }
   form.addEventListener("change", e => { if (["category", "status"].includes(e.target.name)) syncCategory(); });
   syncCategory();
+
+  const prices = priceMap(metalsResp);
+  function syncMelt() {
+    const followSpot = form.value_source.value === "melt";
+    $$("[data-vs]", form).forEach(el => { el.style.display = followSpot ? "" : "none"; });
+    const cv = $("#f-current_value");
+    cv.readOnly = followSpot;
+    const m = meltEach(form.composition.value, form.weight_g.value, form.fineness.value, prices);
+    const box = $("#meltpreview");
+    const prem = parseFloat(form.melt_premium_pct.value) || 0;
+    if (!m) {
+      box.innerHTML = followSpot ? `<span class="warn">To follow spot price, fill in composition (e.g. Silver), weight and fineness, or use Quick fill above.</span>` : "";
+    } else if (m.value == null) {
+      box.innerHTML = `No ${METAL_ABBR[m.symbol]} spot price yet. Open Summary and press Refresh, or enter one there.`;
+    } else {
+      const each = Math.round(m.value * (1 + prem / 100) * 100) / 100;
+      box.innerHTML = `Melt value: <b>${money(m.value)}</b> each (${m.pure.toFixed(3)} g pure at ${money(prices[m.symbol])}${m.symbol === "HG" ? "/lb" : "/oz"})` +
+        (followSpot ? ` → value <b>${money(each)}</b>${prem ? ` with ${prem}% premium` : ""}` : "") +
+        (!followSpot ? ` <button type="button" class="btn small" id="usemelt">Use as value</button>` : "");
+      if (followSpot) { cv.value = each.toFixed(2); form.value_date.value = new Date().toISOString().slice(0, 10); }
+      $("#usemelt")?.addEventListener("click", () => { cv.value = m.value.toFixed(2); form.value_date.value = new Date().toISOString().slice(0, 10); });
+    }
+  }
+  // A proof grade (PR-69, PF-70…) fills in Strike if it's still empty.
+  form.grade.addEventListener("input", () => {
+    if (!form.strike.value && /^\s*(PR|PF)\s*-?\s*\d/i.test(form.grade.value)) form.strike.value = "Proof";
+  });
+  ["composition", "weight_g", "fineness", "melt_premium_pct", "value_source"].forEach(n =>
+    form[n].addEventListener(n === "value_source" ? "change" : "input", syncMelt));
+  $("#f-preset").addEventListener("change", e => {
+    if (!e.target.value) return;
+    const [gi, pi] = e.target.value.split(":").map(Number);
+    const [, comp, w, f] = PRESETS[gi][1][pi];
+    form.composition.value = comp; form.weight_g.value = w; form.fineness.value = f;
+    syncMelt();
+    toast("Filled in composition, weight and fineness");
+  });
+  syncMelt();
 
   const addQueued = e => {
     queued.push(...e.target.files);
@@ -473,7 +645,7 @@ async function renderForm(id, params = new URLSearchParams()) {
 /* ---------------- stats ---------------- */
 async function renderStats() {
   view.innerHTML = `<div class="loading">Loading…</div>`;
-  const s = await api("/api/stats");
+  const [s, metalsResp] = await Promise.all([api("/api/stats"), api("/api/metals")]);
   const t = s.total;
   const gain = t.value - t.cost;
   const maxCat = Math.max(1, ...s.by_category.map(c => c.value));
@@ -482,17 +654,20 @@ async function renderStats() {
     <h1>Collection summary</h1>
     <div class="kpis">
       <div class="kpi"><small>Pieces owned</small><b>${num(t.pieces)}</b></div>
+      ${t.sets ? `<div class="kpi"><small>Sets</small><b>${num(t.sets)}</b></div>` : ""}
       <div class="kpi"><small>Entries</small><b>${num(t.entries)}</b></div>
       <div class="kpi"><small>Total cost</small><b>${money(t.cost, { whole: true })}</b></div>
       <div class="kpi"><small>Est. value</small><b>${money(t.value, { whole: true })}</b></div>
       <div class="kpi"><small>Unrealized gain</small><b class="${gain >= 0 ? "up" : "down"}">${money(gain, { whole: true })}</b></div>
       ${s.other.sold ? `<div class="kpi"><small>Realized gain (sold)</small><b class="${s.other.realized >= 0 ? "up" : "down"}">${money(s.other.realized, { whole: true })}</b></div>` : ""}
       ${s.other.wishlist ? `<div class="kpi"><small>Wishlist</small><b>${num(s.other.wishlist)}</b></div>` : ""}
+      ${s.melt_total ? `<div class="kpi"><small>Melt value (metal)</small><b>${money(s.melt_total, { whole: true })}</b></div>` : ""}
     </div>
-    <p style="color:var(--muted);font-size:.85rem">Totals cover items marked Owned. Value is only counted where you've entered one.</p>
+    <p style="color:var(--muted);font-size:.85rem">Totals cover items marked Owned, and value is only counted where you've entered one.
+      A set with its coins listed counts as those coins, not as an extra piece. If a set has its own cost or value, that is used instead of its coins' amounts.</p>
 
     <h2>By type</h2>
-    <table class="t"><thead><tr><th>Type</th><th class="n">Pieces</th><th class="n">Cost</th><th class="n">Value</th><th style="width:25%" class="desktop-only"></th></tr></thead>
+    <table class="t"><thead><tr><th>Type</th><th class="n">Count</th><th class="n">Cost</th><th class="n">Value</th><th style="width:25%" class="desktop-only"></th></tr></thead>
       <tbody>${s.by_category.map(c => `<tr><td><a href="#/" data-gocat="${c.category}">${CAT_LABEL[c.category]}</a></td><td class="n">${num(c.pieces)}</td>
         <td class="n">${money(c.cost, { whole: true })}</td><td class="n">${money(c.value, { whole: true })}</td>
         <td class="desktop-only"><div class="bar" style="width:${(c.value / maxCat) * 100}%"></div></td></tr>`).join("")
@@ -503,17 +678,68 @@ async function renderStats() {
       <tbody>${s.by_country.map(c => `<tr><td>${esc(c.country)}</td><td class="n">${num(c.pieces)}</td><td class="n">${money(c.value, { whole: true })}</td>
         <td class="desktop-only"><div class="bar" style="width:${(c.pieces / maxCountry) * 100}%"></div></td></tr>`).join("")}</tbody></table>
 
+    ${s.by_strike.some(x => x.strike !== "Not set") ? `<h2>By strike</h2>
+    <table class="t"><thead><tr><th>Strike / finish</th><th class="n">Pieces</th><th class="n">Value</th></tr></thead>
+      <tbody>${s.by_strike.map(x => `<tr><td>${x.strike === "Not set" ? `<span class="muted">Not set</span>`
+        : `<a href="#/" data-gostrike="${esc(x.strike)}">${esc(x.strike)}</a>`}</td>
+        <td class="n">${num(x.pieces)}</td><td class="n">${money(x.value, { whole: true })}</td></tr>`).join("")}</tbody></table>` : ""}
+
     ${s.top.length ? `<h2>Most valuable</h2>
     <table class="t"><tbody>${s.top.map(x => `<tr><td><a href="#/item/${x.id}">${esc(x.title)}</a>${x.quantity > 1 ? ` ×${x.quantity}` : ""}</td>
       <td class="n">${money(x.total)}</td></tr>`).join("")}</tbody></table>` : ""}
 
-    ${s.metal.length ? `<h2>Metal content</h2>
-    <table class="t"><thead><tr><th>Composition</th><th class="n">Pure weight</th><th class="n">Troy oz</th></tr></thead>
-      <tbody>${s.metal.map(m => `<tr><td>${esc(m.composition)}</td><td class="n">${m.pure_g.toFixed(1)} g</td><td class="n">${(m.pure_g / 31.1035).toFixed(3)}</td></tr>`).join("")}</tbody></table>
-    <p style="color:var(--muted);font-size:.85rem">Weight × fineness × quantity, for items where you've entered weight. Fineness defaults to 1 if blank.</p>` : ""}`;
+    <h2>Metals</h2>
+    <div id="spotbox"></div>
+    ${s.metal.length ? `
+    <table class="t" style="margin-top:12px"><thead><tr><th>Your metal</th><th class="n">Pieces</th><th class="n">Pure weight</th><th class="n">Melt value</th></tr></thead>
+      <tbody>${s.metal.map(m => `<tr><td>${esc(m.metal)}</td><td class="n">${num(m.pieces)}</td>
+        <td class="n">${m.units.toFixed(m.unit === "lb" ? 2 : 3)} ${m.unit}<br><small class="muted">${num(m.pure_g.toFixed(1))} g</small></td>
+        <td class="n">${m.price ? money(m.melt_value) : "—"}</td></tr>`).join("")}</tbody></table>
+    <p class="muted" style="font-size:.85rem">Weight × fineness × quantity for owned items with a weight and a metal in Composition. Melt value is the raw metal at spot, not what a dealer pays.</p>`
+    : `<p class="muted" style="font-size:.9rem">Add a composition (e.g. Silver), weight and fineness to items, or use <i>Quick fill</i> on the edit form, to see their melt value here.</p>`}`;
+  drawSpot(metalsResp);
+  $$("[data-gostrike]").forEach(a => a.addEventListener("click", () => {
+    Object.assign(state.list, { category: "", status: "owned", strike: "", q: "" });
+    if (/proof$/i.test(a.dataset.gostrike)) state.list.strike = "proofs"; else state.list.q = a.dataset.gostrike;
+    localStorage.setItem("listPrefs", JSON.stringify(state.list));
+  }));
   $$("[data-gocat]").forEach(a => a.addEventListener("click", () => {
     state.list.category = a.dataset.gocat; state.list.status = "owned";
     localStorage.setItem("listPrefs", JSON.stringify(state.list));
+  }));
+}
+
+function drawSpot(m) {
+  const box = $("#spotbox");
+  if (!box) return;
+  const newest = m.prices.map(p => p.fetched_at).filter(Boolean).sort().pop();
+  box.innerHTML = `
+    <table class="t spot"><thead><tr><th>Spot (${esc(m.currency)})</th><th class="n">Price</th><th class="n desktop-only">Per gram</th><th class="n">Updated</th><th></th></tr></thead>
+      <tbody>${m.prices.map(p => `<tr><td>${esc(p.name)}</td><td class="n"><b>${spotPrice(p)}</b></td>
+        <td class="n desktop-only">${p.per_gram ? money(p.per_gram) : "—"}</td>
+        <td class="n muted">${p.source === "manual" ? "entered by you, " : ""}${ago(p.fetched_at)}</td>
+        <td class="n"><button class="btn small" data-setprice="${p.symbol}" title="Type in a price yourself">Set</button></td></tr>`).join("")}</tbody></table>
+    <div class="row" style="margin-top:10px">
+      <button class="btn small" id="refreshspot">↻ Refresh prices</button>
+      <span class="muted" style="font-size:.85rem">From gold-api.com${m.refresh_minutes > 0 ? `, updated every ${m.refresh_minutes} min while the app runs` : ""}.
+        ${newest ? "" : "No prices yet."}</span>
+    </div>
+    ${m.errors && m.errors.length ? `<p class="warn">Couldn't update: ${m.errors.map(esc).join("; ")}. The last known prices are still used.</p>` : ""}`;
+  $("#refreshspot").addEventListener("click", async e => {
+    e.target.disabled = true; e.target.textContent = "Refreshing…";
+    try {
+      const r = await api("/api/metals/refresh", { method: "POST" });
+      if (r.errors.length === r.prices.length) { drawSpot(r); toast("Couldn't reach the price service"); return; }
+      toast("Prices updated");
+      renderStats();
+    } catch (err) { toast(err.message); e.target.disabled = false; }
+  });
+  $$("[data-setprice]", box).forEach(b => b.addEventListener("click", async () => {
+    const p = m.prices.find(x => x.symbol === b.dataset.setprice);
+    const v = prompt(`${p.name} price in ${m.currency} per ${p.unit === "lb" ? "pound" : "troy ounce"}:`, p.price ?? "");
+    if (v === null || v.trim() === "") return;
+    try { await api(`/api/metals/${p.symbol}`, { method: "PUT", json: { price: v } }); toast(`${p.name} price set`); renderStats(); }
+    catch (err) { toast(err.message); }
   }));
 }
 
