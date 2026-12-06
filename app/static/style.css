@@ -316,3 +316,14 @@ button.caret { background: none; border: 0; cursor: pointer; padding: 8px 0; fon
   .m-del { grid-column: 3; grid-row: 1; }
   .m-info { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* List view on wider screens: one row per item, grade + value on the right */
+@media (min-width: 721px) {
+  .list .card .thumb { width: 64px; }
+  .list .card .body { display: grid; grid-template-columns: 1fr auto; column-gap: 18px; align-content: center; padding: 8px 16px; }
+  .list .card .body > :not(.foot) { grid-column: 1; }
+  .list .card .body .meta:empty { display: none; }
+  .list .card .foot { grid-column: 2; grid-row: 1 / span 3; flex-direction: column; align-items: flex-end;
+    justify-content: center; gap: 6px; margin: 0; padding: 0; }
+  .list .card .title { font-size: .98rem; }
+}

@@ -313,7 +313,7 @@ async function loadResults() {
     return;
   }
   if (L.view === "tree") return renderTree(items, box);
-  box.innerHTML = `<div class="grid ${L.view === "grid" ? "force-grid" : ""}">${items.map(card).join("")}</div>`;
+  box.innerHTML = `<div class="grid ${L.view === "grid" ? "force-grid" : "list"}">${items.map(card).join("")}</div>`;
 }
 
 function card(it) {
