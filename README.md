@@ -14,6 +14,8 @@ use it from any browser: your PC, or your phone, where it can be installed like 
 - Summary page: totals, cost vs. value, by type, by country, most valuable
 - **Live metal prices** (gold, silver, platinum, palladium, copper) with melt value per item and for the whole collection;
   bullion can be set to follow the spot price automatically
+- **List, Grid or Tree view.** The tree groups by Country › Type › Denomination, Metal › Country › Type, storage location and more,
+  with pieces / value (and melt for metals) on every branch; sets open to show their coins
 - Search and filters, CSV export/import (Excel), one-click full backup zip
 - Automatic daily database backup (last 30 kept)
 
@@ -105,19 +107,43 @@ Save it as CSV and use *Data* → **Import CSV**. Columns named like the export 
 Cost, Value, Metal, Weight, Grade, Service, Cert, Location, KM, Pick*.
 Type values: `coin`, `banknote` (or *paper money/note/currency*), `set`, `token`, `medal`, `bullion`, `other`.
 
+## Tree view
+
+On the Collection page, switch to **Tree** (top right of the list). Pick a grouping from the dropdown,
+or **Custom…** to choose up to three levels yourself (country, type, metal, denomination, series, decade,
+year, mint mark, strike, grading service, storage location, composition, status).
+
+- Every branch shows its pieces and value; metal branches also show troy ounces and melt value.
+  The numbers follow the same set rules as the Summary page.
+- Sets open like folders to show their coins. When grouping by **metal**, coins in sets are listed under
+  their metal instead, so your silver total includes the silver in proof sets.
+- The tree remembers which branches you had open, separately on each device.
+- Searching or the Proofs filter opens every matching branch.
+- **✎ on a branch renames it everywhere.** For example, change country "USA" to "United States" and every
+  coin with "USA" is updated; renaming to a name that already exists merges the two branches.
+  Names the app built for you are updated too.
+
 ## Metal prices and melt value
 
 Spot prices come from [gold-api.com](https://gold-api.com) (free, no account or key). The app fetches them
 when it starts and every 30 minutes while it runs; the **Summary** page shows them with a **Refresh** button.
 If the internet is down the last prices are kept, and you can type a price in yourself with **Set**.
 
-For melt value, an item needs:
-- **Composition** containing the metal name: Silver, Gold, Platinum, Palladium, Copper
-  (Copper-Nickel, Bronze and Brass count as copper at 75% / 95% / 70% unless you enter a fineness)
-- **Weight** in grams (the whole coin) and **Fineness** (0.900, 0.999…; 900 or 99.9 are understood too)
+For melt value, an item needs a **weight** (the whole coin, in grams) and its **metal content**: one row per metal
+with a percent, e.g. *Silver 90%, Zinc 5%, Copper balance*. Leave one row's percent blank and it becomes the
+**balance** (whatever is left to make 100%). The Composition text is filled in from the rows automatically.
 
-On the edit form, **Quick fill** sets these for common coins and bars (90% silver dimes to dollars,
-40% halves, war nickels, Silver/Gold Eagles, Maples, Krugerrands, pre-1933 US gold, generic bars, wheat cents…).
+- Melt value adds up every metal with a market price: gold, silver, platinum, palladium and copper.
+  Zinc, nickel, manganese, tin, iron/steel and aluminum are weighed but have no price.
+- **Quick fill** sets the weight and full alloy for common coins and bars: 90% / 40% / war-nickel silver,
+  clad coins, cents, nickels, Silver and Gold Eagles (including their 3% silver), Maples, Krugerrands,
+  pre-1933 US gold, Canadian 80% silver, generic bars.
+- The Summary page totals each metal across everything you own, including secondary metals
+  such as the silver in Gold Eagles. In the tree, each coin sits under its main (most precious) metal.
+- In the CSV export the metal content reads like `Silver 90%; Copper balance`, and the same format imports.
+- Coins entered before metal content existed were converted automatically: their main metal and fineness
+  became the first row. Add the other metals when you like, or re-apply Quick fill.
+
 The form then shows the melt value, with a **Use as value** button.
 
 To keep an item's value tied to the market (good for bullion), set **How is value set?** to

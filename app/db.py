@@ -4,12 +4,13 @@ The database lives in DATA_DIR (see config.py). We deliberately use the classic
 rollback journal (not WAL) so the database is always a single file, which is
 safer when the folder is synced by OneDrive or sits on a NAS share.
 """
+import importlib
 import sqlite3
 from contextlib import contextmanager
 
 from .config import DB_PATH
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Every editable item column, in display order. Keep this list in sync with
 # the CREATE TABLE below; the API uses it to whitelist fields.
@@ -25,6 +26,7 @@ ITEM_FIELDS = [
     "catalog_number",  # KM#, Pick#, Friedberg#, Red Book #, etc.
     "composition",     # metal for coins, paper/polymer for notes
     "weight_g",
+    "metals",          # metal content, JSON: [{"metal":"Silver","pct":90}, {"metal":"Copper","pct":null}]
     "fineness",        # e.g. 0.900
     "serial_number",   # banknotes
     "signatures",      # banknotes
@@ -68,6 +70,7 @@ CREATE TABLE IF NOT EXISTS items (
     catalog_number   TEXT DEFAULT '',
     composition      TEXT DEFAULT '',
     weight_g         REAL,
+    metals           TEXT DEFAULT '',
     fineness         REAL,
     serial_number    TEXT DEFAULT '',
     signatures       TEXT DEFAULT '',
@@ -123,6 +126,7 @@ MIGRATIONS = [
     ("items", "value_source", "TEXT NOT NULL DEFAULT 'manual'"),
     ("items", "melt_premium_pct", "REAL"),
     ("items", "strike", "TEXT DEFAULT ''"),
+    ("items", "metals", "TEXT DEFAULT ''"),
 ]
 
 
@@ -138,6 +142,8 @@ AFTER_MIGRATION = {
         " OR variety LIKE '%proof%' OR tags LIKE '%proof%' OR title LIKE '%proof%') "
         "AND category != 'set'",
     ],
+    # Turn "Silver" + fineness 0.900 into a metal content list.
+    "metals": [lambda db: importlib.import_module(".metals", __package__).migrate_existing(db)],
 }
 
 
@@ -169,8 +175,8 @@ def init_db():
             cols = {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}
             if col not in cols:
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {definition}")
-                for sql in AFTER_MIGRATION.get(col, []):
-                    db.execute(sql)
+                for step in AFTER_MIGRATION.get(col, []):
+                    step(db) if callable(step) else db.execute(step)
         db.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",

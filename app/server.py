@@ -1,12 +1,11 @@
 """Coin Inventory web server: JSON API + the web app in ./static."""
 import csv
+import json
 import io
-import shutil
 import sqlite3
 import uuid
 import zipfile
 from datetime import date, datetime
-from functools import wraps
 from pathlib import Path
 
 from flask import (Flask, Response, abort, jsonify, request, send_file,
@@ -82,6 +81,19 @@ def clean_item(data, partial=False):
         raise BadRequest(f"category must be one of {CATEGORIES}")
     if "status" in out and out["status"] not in STATUSES:
         raise BadRequest(f"status must be one of {STATUSES}")
+    if "metals" in out or "metals" in data:
+        try:
+            rows = metals.parse_metals(data.get("metals"))
+        except (metals.MetalError, ValueError) as e:
+            raise BadRequest(str(e))
+        out["metals"] = json.dumps(rows) if rows else ""
+        if rows:
+            resolved = metals.resolve(rows)
+            main = metals.main_metal(resolved)
+            out["fineness"] = round(next(r["pct"] for r in resolved
+                                         if r["metal"] == main) / 100, 6) if main else None
+            if not out.get("composition"):
+                out["composition"] = metals.composition_text(rows)
     if out.get("strike"):
         canon = {x.lower(): x for x in STRIKES}
         canon.update({"business": "Business strike", "circulation": "Business strike",
@@ -188,6 +200,7 @@ def thumb(name):
 def get_config():
     return jsonify(currency=config.CURRENCY, categories=CATEGORIES,
                    statuses=STATUSES, strikes=STRIKES, fields=ITEM_FIELDS,
+                   metal_names=metals.METAL_NAMES, priced_metals=list(metals.SYMBOL_OF),
                    data_dir=str(config.DATA_DIR))
 
 
@@ -244,6 +257,9 @@ def list_items():
     for r in rows:
         d = row_to_dict(r)
         d["melt_value"] = metals.melt_per_unit(d, prices)
+        rows = metals.item_rows(d)
+        d["main_metal"] = metals.main_metal(rows) if rows else None
+        d["main_pure_g"] = metals.pure_grams(d)
         d["cover"] = f"/photos/thumbs/{d['cover']}" if d["cover"] else None
         items.append(d)
     return jsonify(items)
@@ -258,11 +274,10 @@ def get_item(item_id):
         item = row_to_dict(row)
         item["photos"] = photo_list(db, item_id)
         prices = metals.load_prices()
-        m = metals.metal_for(item["composition"])
         item["melt_value"] = metals.melt_per_unit(item, prices)
-        item["pure_g"] = metals.pure_grams(item)
-        item["metal"] = metals.METALS[m[0]][0] if m else None
-        item["metal_symbol"] = m[0] if m else None
+        item["breakdown"] = metals.breakdown(item, prices)
+        rows = metals.item_rows(item)
+        item["main_metal"] = metals.main_metal(rows) if rows else None
         item["pieces"] = [row_to_dict(r) for r in db.execute(
             "SELECT id, title, year, mint_mark, denomination, grade, quantity, "
             "current_value FROM items WHERE set_id=? ORDER BY year, id",
@@ -314,6 +329,35 @@ def update_item(item_id):
                        "WHERE id=?", [*item.values(), item_id])
     metals.apply_melt_values(item_id=item_id)
     return get_item(item_id)
+
+
+RENAMABLE = {"country", "denomination", "series", "mint_mark", "storage_location",
+             "grading_service", "composition", "purchase_source"}
+
+
+@app.post("/api/rename")
+def rename_value():
+    """Change a value (e.g. country 'USA' -> 'United States') on every item.
+    Names the app built automatically are rebuilt to match; names you typed
+    yourself are left alone."""
+    data = request.get_json(force=True) or {}
+    field, old = data.get("field"), data.get("old")
+    new = str(data.get("new") or "").strip()
+    if field not in RENAMABLE:
+        raise BadRequest("That field can't be renamed")
+    if old is None or str(old) == "":
+        raise BadRequest("Nothing to rename")
+    daily_backup()
+    with get_db() as db:
+        rows = db.execute(f"SELECT * FROM items WHERE {field} = ?", (old,)).fetchall()
+        for r in rows:
+            item = dict(r)
+            was_auto = item["title"] == auto_title({**item, "title": ""})
+            item[field] = new
+            title = auto_title({**item, "title": ""}) if was_auto else item["title"]
+            db.execute(f"UPDATE items SET {field}=?, title=?, updated_at=datetime('now') "
+                       "WHERE id=?", (new, title, item["id"]))
+    return jsonify(changed=len(rows))
 
 
 @app.post("/api/items/<int:item_id>/duplicate")
@@ -501,31 +545,28 @@ def stats():
                         THEN quantity*(sold_price - COALESCE(purchase_price,0))
                         END),0) AS realized
             FROM items""").fetchone())
-    # Metal: a set's own weight is ignored when its pieces are listed.
-    owned_metal = [i for i in owned if i["weight_g"] is not None
-                   and i["composition"] and not i["container"]]
+    # Metal: every metal in each piece's content. A set's own weight is
+    # ignored when its pieces are listed.
     prices = metals.load_prices()
     by_metal = {}
-    for it in owned_metal:
-        m = metals.metal_for(it["composition"])
-        g = metals.pure_grams(it)
-        if not m or g is None:
+    for it in owned:
+        if it["container"] or it["category"] == "banknote" or not it["weight_g"]:
             continue
-        sym = m[0]
-        entry = by_metal.setdefault(sym, {
-            "symbol": sym, "metal": metals.METALS[sym][0],
-            "unit": metals.METALS[sym][2], "pure_g": 0.0, "pieces": 0,
-            "melt_value": 0.0,
-            "price": (prices.get(sym) or {}).get("price")})
         qty = it["quantity"] or 1
-        entry["pure_g"] += g * qty
-        entry["pieces"] += qty
-        mv = metals.melt_per_unit(it, prices)
-        if mv is not None:
-            entry["melt_value"] += mv * qty
-    metal = sorted(by_metal.values(), key=lambda e: -e["melt_value"])
+        for b in metals.breakdown(it, prices):
+            if not b["grams"]:
+                continue
+            e = by_metal.setdefault(b["metal"], {
+                "metal": b["metal"], "symbol": b["symbol"], "unit": b["unit"],
+                "pure_g": 0.0, "units": 0.0, "pieces": 0, "melt_value": 0.0,
+                "price": (prices.get(b["symbol"]) or {}).get("price") if b["symbol"] else None})
+            e["pure_g"] += b["grams"] * qty
+            e["units"] += b["units"] * qty
+            e["pieces"] += qty
+            e["melt_value"] += (b["melt"] or 0) * qty
+    order = {m: n for n, m in enumerate(metals.METAL_NAMES)}
+    metal = sorted(by_metal.values(), key=lambda e: (-e["melt_value"], order.get(e["metal"], 99)))
     for e in metal:
-        e["units"] = e["pure_g"] / metals.METALS[e["symbol"]][1]
         e["melt_value"] = round(e["melt_value"], 2)
     return jsonify(total=total, by_category=by_cat, by_country=by_country,
                    top=top, other=counts, metal=metal, by_strike=by_strike,
@@ -615,7 +656,15 @@ def export_csv():
     w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     w.writeheader()
     for r in rows:
-        w.writerow(row_to_dict(r))
+        d = row_to_dict(r)
+        try:
+            rows_m = metals.parse_metals(d.get("metals"))
+        except (metals.MetalError, ValueError):
+            rows_m = []
+        # Readable in Excel, and importable again: "Silver 90%; Copper balance"
+        d["metals"] = "; ".join(f"{m['metal']} {'balance' if m['pct'] is None else format(m['pct'], 'g') + '%'}"
+                                for m in rows_m)
+        w.writerow(d)
     name = f"coin-inventory-{date.today().isoformat()}.csv"
     return Response("﻿" + buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": f"attachment; filename={name}"})
@@ -637,7 +686,8 @@ def import_csv():
                "km": "catalog_number", "pick": "catalog_number",
                "weight": "weight_g", "metal": "composition",
                "service": "grading_service", "cert": "cert_number",
-               "finish": "strike", "strike_type": "strike"}
+               "finish": "strike", "strike_type": "strike",
+               "metal_content": "metals", "alloy": "metals"}
     added, errors = 0, []
     daily_backup()
     with get_db() as db:
