@@ -129,7 +129,8 @@ Spot prices come from [gold-api.com](https://gold-api.com) (free, no account or 
 when it starts and every 30 minutes while it runs; the **Summary** page shows them with a **Refresh** button.
 If the internet is down the last prices are kept, and you can type a price in yourself with **Set**.
 
-For melt value, an item needs a **weight** (the whole coin, in grams) and its **metal content**: one row per metal
+For melt value, an item needs a **weight** (the whole coin; pick grams, troy oz, ounces, pennyweight, grains
+or kilograms next to the box, or type it, e.g. `1 ozt`, `1/10 oz t`, `8.1 g`; it's stored in grams) and its **metal content**: one row per metal
 with a percent, e.g. *Silver 90%, Zinc 5%, Copper balance*. Leave one row's percent blank and it becomes the
 **balance** (whatever is left to make 100%). The Composition text is filled in from the rows automatically.
 

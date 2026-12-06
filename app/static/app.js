@@ -91,6 +91,35 @@ function meltRows(rows, weight, prices) {
   });
   return { lines, total: total == null ? null : Math.round(total * 100) / 100 };
 }
+// Weight units: grams per unit. Weights are always stored in grams.
+const WEIGHT_UNITS = [
+  ["g", "grams", 1], ["ozt", "troy oz", 31.1034768], ["oz", "ounces (avdp)", 28.349523125],
+  ["dwt", "pennyweight", 1.55517384], ["gr", "grains", 0.06479891], ["kg", "kilograms", 1000],
+];
+const UNIT_WORDS = { g: "g", gram: "g", grams: "g", gm: "g", ozt: "ozt", "oz t": "ozt", "troy oz": "ozt", "troy ounce": "ozt",
+  "troy ounces": "ozt", toz: "ozt", "t oz": "ozt", oz: "oz", ounce: "oz", ounces: "oz", dwt: "dwt", pennyweight: "dwt",
+  gr: "gr", grain: "gr", grains: "gr", kg: "kg", kilo: "kg", kilogram: "kg", kilograms: "kg" };
+function unitFactor(u) { return (WEIGHT_UNITS.find(x => x[0] === u) || WEIGHT_UNITS[0])[2]; }
+// "8.1", "1/10", "1 1/2", "1 ozt", "8.1g", "1 troy oz" → { value, unit } (unit null if none typed),
+// { value: null } when empty, or null when it can't be read.
+function parseWeight(text) {
+  const t = String(text || "").trim().toLowerCase().replace(/,/g, "");   // "1,000 g" = 1000 g
+  if (!t) return { value: null, unit: null };
+  const m = t.match(/^(?:(\d+)\s+(?=\d*\.?\d+\s*\/))?(\d*\.?\d+)(?:\s*\/\s*(\d*\.?\d+))?\s*([a-z][a-z ]*?)?\.?$/);
+  if (!m) return null;
+  const [, whole, numStr, den, word] = m;
+  if (den !== undefined && !+den) return null;
+  const value = (whole ? +whole : 0) + (den !== undefined ? +numStr / +den : +numStr);
+  let unit = null;
+  if (word) { unit = UNIT_WORDS[word.trim()]; if (!unit) return null; }
+  return { value, unit };
+}
+function fmtNum(n, dp = 4) { return String(+(+n).toFixed(dp)); }
+function weightText(g) {
+  g = +g;
+  return `${fmtNum(g, 3)} g · ${fmtNum(g / 31.1034768, 4)} oz t`;
+}
+
 function priceMap(metalsResp) {
   const out = {};
   for (const p of metalsResp.prices) if (p.price) out[p.symbol] = p.price;
@@ -587,7 +616,7 @@ const FACTS = [
   ["country", "Country"], ["denomination", "Denomination"], ["year", "Year"], ["mint_mark", "Mint mark"],
   ["series", "Series / type"], ["variety", "Variety / error"], ["catalog_number", "Catalog #"],
   ["serial_number", "Serial #"], ["signatures", "Signatures"],
-  ["composition", "Composition"], ["weight_g", "Weight", v => v + " g"],
+  ["composition", "Composition"], ["weight_g", "Weight", v => weightText(v)],
   ["strike", "Strike / finish"], ["grade", "Grade"], ["grading_service", "Grading service"], ["cert_number", "Cert #"],
   ["quantity", "Quantity"], ["purchase_date", "Purchased"], ["purchase_source", "Bought from"],
   ["value_date", "Value as of"], ["sold_price", "Sold for", v => money(v)], ["sold_date", "Sold on"],
@@ -747,7 +776,7 @@ const FORM = [
   ], ["banknote"]],
   ["Material", [
     ["preset", "Quick fill from a common coin or bar", "preset", { wide: 1, cats: ["coin", "bullion", "token", "medal", "set", "other"] }],
-    ["weight_g", "Weight (grams, whole coin)", "number", { step: "any", cats: ["coin", "bullion", "token", "medal", "set", "other"] }],
+    ["weight_g", "Weight (whole coin)", "weight", { cats: ["coin", "bullion", "token", "medal", "set", "other"] }],
     ["metals", "Metal content", "metals", { wide: 1, cats: ["coin", "bullion", "token", "medal", "set", "other"] }],
     ["composition", "Composition (filled in from metal content)", "list", { wide: 1, notLabel: "Paper / polymer" }],
   ]],
@@ -794,6 +823,10 @@ async function renderForm(id, params = new URLSearchParams()) {
     const v = it[f] ?? "";
     let ctl;
     if (type === "textarea") ctl = `<textarea name="${f}" id="f-${f}">${esc(v)}</textarea>`;
+    else if (type === "weight") ctl = `<div class="weightrow">
+        <input id="f-weight_val" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 8.1, 1, 1/10">
+        <select id="f-weight_unit" aria-label="Weight unit">${WEIGHT_UNITS.map(([u, l]) => `<option value="${u}">${l}</option>`).join("")}</select>
+      </div><input type="hidden" name="weight_g" id="f-weight_g" value="${esc(v)}"><small id="weighthint" class="muted weighthint"></small>`;
     else if (type === "metals") ctl = `<div id="metalrows" class="metalrows"></div>
         <div class="row metalfoot"><button type="button" class="btn small" id="addmetal">+ Add metal</button>
         <span id="metaltotal" class="muted"></span></div>
@@ -818,7 +851,7 @@ async function renderForm(id, params = new URLSearchParams()) {
         ${o.ph ? `placeholder="${esc(o.ph)}"` : ""} ${o.step ? `step="${o.step}"` : ""} ${o.min ? `min="${o.min}"` : ""}
         ${type === "number" ? `inputmode="decimal"` : ""}>`;
     return `<div class="field ${o.wide ? "wide" : ""}" data-field="${f}" ${o.cats ? `data-cats="${o.cats.join(" ")}"` : ""} ${o.vs ? `data-vs="${o.vs}"` : ""} ${o.status ? `data-status="${o.status}"` : ""}>
-      <label for="f-${f}">${esc(label)}</label>${ctl}${type === "list" ? dl(f) : ""}</div>`;
+      <label for="f-${f === "weight_g" ? "weight_val" : f}">${esc(label)}</label>${ctl}${type === "list" ? dl(f) : ""}</div>`;
   };
 
   view.innerHTML = `
@@ -958,13 +991,42 @@ async function renderForm(id, params = new URLSearchParams()) {
   });
   ["melt_premium_pct", "value_source"].forEach(n =>
     form[n].addEventListener(n === "value_source" ? "change" : "input", syncMelt));
-  form.weight_g.addEventListener("input", syncMetals);
+  // ----- weight with units (stored as grams in the hidden weight_g) -----
+  const wVal = $("#f-weight_val"), wUnit = $("#f-weight_unit"), wHint = $("#weighthint");
+  let unit = localStorage.getItem("weightUnit") || "g";
+  wUnit.value = unit;
+  function showWeight() {   // grams → the visible box, in the chosen unit
+    const g = form.weight_g.value;
+    wVal.value = g === "" ? "" : fmtNum(+g / unitFactor(unit), unit === "g" ? 4 : 5);
+    hintWeight();
+  }
+  function hintWeight() {
+    const g = form.weight_g.value;
+    wHint.className = "muted weighthint";
+    wHint.textContent = g === "" ? "" : unit === "g" ? `= ${fmtNum(+g / 31.1034768, 4)} troy oz` : `= ${fmtNum(+g, 3)} g`;
+  }
+  wVal.addEventListener("input", () => {
+    const p = parseWeight(wVal.value);
+    wVal.classList.toggle("invalid", !p);
+    if (!p) { wHint.className = "warn weighthint"; wHint.textContent = "Type a number, e.g. 8.1, 1 or 1/10"; return; }
+    if (p.unit && p.unit !== unit) { unit = p.unit; wUnit.value = unit; localStorage.setItem("weightUnit", unit); }
+    form.weight_g.value = p.value == null ? "" : +(p.value * unitFactor(unit)).toFixed(6);
+    hintWeight();
+    syncMetals();
+  });
+  wVal.addEventListener("blur", () => { if (!wVal.classList.contains("invalid")) showWeight(); });
+  wUnit.addEventListener("change", () => {
+    unit = wUnit.value; localStorage.setItem("weightUnit", unit);
+    showWeight();   // same weight, shown in the new unit
+  });
+  showWeight();
   form.composition.addEventListener("input", () => { if (!mrows.some(r => r.metal)) syncMelt(); });
   $("#f-preset").addEventListener("change", e => {
     if (!e.target.value) return;
     const [gi, pi] = e.target.value.split(":").map(Number);
     const [, w, rows] = PRESETS[gi][1][pi];
     form.weight_g.value = w;
+    showWeight();
     mrows = rows.map(([metal, pct]) => ({ metal, pct }));
     compAuto = true;
     drawMetalRows();
@@ -980,6 +1042,7 @@ async function renderForm(id, params = new URLSearchParams()) {
   if (!id) { $("#newcam").addEventListener("change", addQueued); $("#newpick").addEventListener("change", addQueued); }
 
   async function save(addAnother) {
+    if ($("#f-weight_val")?.classList.contains("invalid")) { toast("Check the weight, it couldn't be read"); $("#f-weight_val").focus(); return; }
     const data = {};
     for (const el of form.elements) {
       if (!el.name || (el.type === "radio" && !el.checked) || el.type === "file") continue;

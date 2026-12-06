@@ -327,3 +327,8 @@ button.caret { background: none; border: 0; cursor: pointer; padding: 8px 0; fon
     justify-content: center; gap: 6px; margin: 0; padding: 0; }
   .list .card .title { font-size: .98rem; }
 }
+
+/* weight with units */
+.weightrow { display: grid; grid-template-columns: 1fr 140px; gap: 8px; }
+.weighthint { display: block; margin-top: 4px; font-size: .82rem; }
+input.invalid { outline: 2px solid var(--danger); outline-offset: -1px; }
