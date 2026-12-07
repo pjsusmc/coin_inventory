@@ -246,18 +246,32 @@ def list_items():
     order = f"CAST(i.{sort} AS REAL) {direction}, i.{sort} {direction}" \
         if sort == "year" else f"i.{sort} COLLATE NOCASE {direction}"
 
-    sql = f"""
+    base = """
         SELECT i.*,
                (SELECT filename FROM photos p WHERE p.item_id=i.id
                  ORDER BY sort_order, id LIMIT 1) AS cover,
                (SELECT COUNT(*) FROM items c WHERE c.set_id=i.id) AS piece_count,
                s.title AS set_title
         FROM items i LEFT JOIN items s ON s.id = i.set_id
+    """
+    sql = f"""{base}
         {"WHERE " + " AND ".join(where) if where else ""}
         ORDER BY {order}, i.id DESC
     """
+    via_set = set()
     with get_db() as db:
         rows = db.execute(sql, params).fetchall()
+        # with_pieces=1: also send the pieces of any sets in the result (marked
+        # via_set) so the tree can open a set even when a filter hides its coins.
+        if request.args.get("with_pieces"):
+            have = {r["id"] for r in rows}
+            set_ids = [r["id"] for r in rows if r["category"] == "set"]
+            if set_ids:
+                marks = ",".join("?" * len(set_ids))
+                extra = db.execute(f"{base} WHERE i.set_id IN ({marks}) "
+                                   f"ORDER BY {order}, i.id DESC", set_ids).fetchall()
+                rows = list(rows) + [r for r in extra if r["id"] not in have]
+                via_set = {r["id"] for r in extra} - have
     prices = metals.load_prices()
     items = []
     for r in rows:
@@ -267,6 +281,8 @@ def list_items():
         d["main_metal"] = metals.main_metal(rows) if rows else None
         d["main_pure_g"] = metals.pure_grams(d)
         d["cover"] = f"/photos/thumbs/{d['cover']}" if d["cover"] else None
+        if d["id"] in via_set:
+            d["via_set"] = True
         items.append(d)
     return jsonify(items)
 

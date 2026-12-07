@@ -318,6 +318,7 @@ async function loadResults() {
   const L = state.list;
   const p = new URLSearchParams();
   for (const k of ["q", "category", "status", "strike", "sort", "dir"]) if (L[k]) p.set(k, L[k]);
+  if (L.view === "tree") p.set("with_pieces", "1");   // so sets can be opened even when filtered
   const [items] = await Promise.all([
     api("/api/items?" + p),
     state.list.view === "tree" && !state.metalPrices
@@ -331,10 +332,15 @@ async function loadResults() {
   let pieces = 0, value = 0;
   for (const i of items) {
     const qty = i.quantity || 1, parent = byId[i.set_id];
-    if (!(i.category === "set" && i.piece_count > 0)) pieces += qty;
+    // A set with pieces counts as its pieces; if they aren't in this list (a filter
+    // hid them), count them from the set.
+    if (i.category === "set" && i.piece_count > 0) {
+      if (!items.some(c => c.set_id === i.id)) pieces += i.piece_count;
+    } else pieces += qty;
     if (i.current_value != null && !(parent && parent.current_value != null)) value += qty * i.current_value;
   }
-  $("#sumline").textContent = `${num(items.length)} entries · ${num(pieces)} pieces · ${money(value, { whole: true })} est. value`;
+  const entries = items.filter(i => !i.via_set).length;
+  $("#sumline").textContent = `${num(entries)} entries · ${num(pieces)} pieces · ${money(value, { whole: true })} est. value`;
   if (!items.length) {
     box.innerHTML = `<div class="empty"><img src="/icon.svg" alt="">
       ${L.q || L.category || L.strike ? "Nothing matches those filters." : "Your collection is empty. Add your first coin, note or set."}
@@ -463,7 +469,7 @@ function treePrepare(items) {
   const byId = Object.fromEntries(items.map(i => [i.id, i]));
   for (const i of items) {
     const qty = i.quantity || 1, parent = byId[i.set_id];
-    i._container = i.category === "set" && items.some(c => c.set_id === i.id);
+    i._container = i.category === "set" && (i.piece_count > 0 || items.some(c => c.set_id === i.id));
     i._pieces = i._container ? 0 : qty;
     i._value = i.current_value == null || (parent && parent.current_value != null) ? 0 : qty * i.current_value;
     i._melt = i._container ? 0 : (i.melt_value || 0) * qty;
@@ -573,7 +579,9 @@ function renderTree(items, box) {
   const levels = treeLevels();
   // Coins in a set show inside the set unless switched off (always off for metal groupings).
   const byMetal = levels.includes("metal");
-  const nestSets = !byMetal && L.treeNest !== false;
+  // With the Sets filter on, coins always stay inside their sets (they're only here because of them).
+  const setsOnly = L.category === "set";
+  const nestSets = !byMetal && (setsOnly || L.treeNest !== false);
   const byId = treePrepare(items);
   const { root, kidsOf } = buildTree(items, levels, nestSets, byId);
   const open = loadOpen();
@@ -590,7 +598,7 @@ function renderTree(items, box) {
       </select>
       <button class="btn small" id="expandall">Expand all</button>
       <button class="btn small" id="collapseall">Collapse</button>
-      ${byMetal ? "" : `<label class="tcheck"><input type="checkbox" id="nestsets" ${nestSets ? "checked" : ""}> Show coins inside their sets</label>`}
+      ${byMetal || setsOnly ? "" : `<label class="tcheck"><input type="checkbox" id="nestsets" ${nestSets ? "checked" : ""}> Show coins inside their sets</label>`}
     </div>
     ${custom ? `<div class="treebar custom">
       ${[0, 1, 2].map(n => `<select data-level="${n}" aria-label="Level ${n + 1}">
