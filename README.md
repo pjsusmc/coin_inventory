@@ -7,7 +7,7 @@ use it from any browser: your PC, or your phone, where it can be installed like 
 - Track country, denomination, year, mint mark, variety, catalog #, grade,
   grading service + cert #, composition/weight, cost, value, location, tags, notes
 - Strike / finish (Business strike, Proof, Reverse Proof, Specimen, Burnished…) with a **Proofs** filter
-- Paper-money fields (serial #, signatures, Pick/Friedberg #)
+- Paper-money fields: Federal Reserve district (A1 Boston … L12 San Francisco), serial #, signatures, Pick/Friedberg #
 - Sets: a set is its own entry, and you can link individual pieces to it
 - Photos straight from the phone camera (obverse/reverse, slab, etc.), auto-rotated and resized
 - Owned / Wishlist / Sold status, with realized gain on sold items

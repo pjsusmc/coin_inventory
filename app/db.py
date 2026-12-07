@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 from .config import DB_PATH
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Every editable item column, in display order. Keep this list in sync with
 # the CREATE TABLE below; the API uses it to whitelist fields.
@@ -29,6 +29,7 @@ ITEM_FIELDS = [
     "metals",          # metal content, JSON: [{"metal":"Silver","pct":90}, {"metal":"Copper","pct":null}]
     "fineness",        # e.g. 0.900
     "serial_number",   # banknotes
+    "district",        # banknotes: Federal Reserve district, e.g. "B2 New York"
     "signatures",      # banknotes
     "strike",          # Business strike, Proof, Reverse Proof, Specimen...
     "grade",           # e.g. MS-65, VF-20, PMG 64 EPQ
@@ -73,6 +74,7 @@ CREATE TABLE IF NOT EXISTS items (
     metals           TEXT DEFAULT '',
     fineness         REAL,
     serial_number    TEXT DEFAULT '',
+    district         TEXT DEFAULT '',
     signatures       TEXT DEFAULT '',
     strike           TEXT DEFAULT '',
     grade            TEXT DEFAULT '',
@@ -127,6 +129,7 @@ MIGRATIONS = [
     ("items", "melt_premium_pct", "REAL"),
     ("items", "strike", "TEXT DEFAULT ''"),
     ("items", "metals", "TEXT DEFAULT ''"),
+    ("items", "district", "TEXT DEFAULT ''"),
 ]
 
 
@@ -144,6 +147,8 @@ AFTER_MIGRATION = {
     ],
     # Turn "Silver" + fineness 0.900 into a metal content list.
     "metals": [lambda db: importlib.import_module(".metals", __package__).migrate_existing(db)],
+    # Banknotes with a district typed in Mint mark ("B", "B2") get it moved.
+    "district": [lambda db: importlib.import_module(".districts", __package__).migrate_existing(db)],
 }
 
 

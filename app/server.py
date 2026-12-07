@@ -12,6 +12,7 @@ from flask import (Flask, Response, abort, jsonify, request, send_file,
                    send_from_directory)
 
 from . import config, metals
+from .districts import LABELS as DISTRICTS, canonical_district
 from .db import ITEM_FIELDS, NUMERIC_FIELDS, connect, get_db, init_db
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -94,6 +95,11 @@ def clean_item(data, partial=False):
                                          if r["metal"] == main) / 100, 6) if main else None
             if not out.get("composition"):
                 out["composition"] = metals.composition_text(rows)
+    if out.get("district"):
+        d = canonical_district(out["district"])
+        if d is None:
+            raise BadRequest(f"'{out['district']}' isn't a Federal Reserve district (A1 Boston … L12 San Francisco)")
+        out["district"] = d
     if out.get("strike"):
         canon = {x.lower(): x for x in STRIKES}
         canon.update({"business": "Business strike", "circulation": "Business strike",
@@ -124,7 +130,7 @@ def handle_bad_request(e):
 
 
 def auto_title(item):
-    """Build a title like '1921-D Morgan Dollar $1' if none was given."""
+    """Build a title like '1921-D Morgan VAM-1 1 Dollar' if none was given."""
     if item.get("title"):
         return item["title"]
     year = item.get("year", "")
@@ -132,8 +138,8 @@ def auto_title(item):
     ym = f"{year}-{mm}" if year and mm else (year or mm)
     strike = item.get("strike", "")
     strike = strike if strike and strike != "Business strike" else ""
-    parts = [ym, item.get("series", ""), item.get("denomination", ""),
-             strike, item.get("country", "")]
+    parts = [ym, item.get("series", ""), item.get("variety", ""),
+             item.get("denomination", ""), strike, item.get("country", "")]
     return " ".join(p for p in parts if p).strip() or "Untitled"
 
 
@@ -199,7 +205,7 @@ def thumb(name):
 @app.get("/api/config")
 def get_config():
     return jsonify(currency=config.CURRENCY, categories=CATEGORIES,
-                   statuses=STATUSES, strikes=STRIKES, fields=ITEM_FIELDS,
+                   statuses=STATUSES, strikes=STRIKES, fields=ITEM_FIELDS, districts=DISTRICTS,
                    metal_names=metals.METAL_NAMES, priced_metals=list(metals.SYMBOL_OF),
                    data_dir=str(config.DATA_DIR))
 
@@ -227,7 +233,7 @@ def list_items():
     if q:
         like = f"%{q}%"
         cols = ["title", "country", "denomination", "year", "mint_mark",
-                "variety", "series", "catalog_number", "serial_number",
+                "variety", "series", "catalog_number", "serial_number", "district",
                 "grade", "strike", "cert_number", "tags", "notes", "storage_location"]
         where.append("(" + " OR ".join(f"i.{c} LIKE ?" for c in cols) + ")")
         params += [like] * len(cols)
@@ -687,7 +693,9 @@ def import_csv():
                "weight": "weight_g", "metal": "composition",
                "service": "grading_service", "cert": "cert_number",
                "finish": "strike", "strike_type": "strike",
-               "metal_content": "metals", "alloy": "metals"}
+               "metal_content": "metals", "alloy": "metals",
+               "frb": "district", "federal_reserve_district": "district",
+               "fed_district": "district"}
     added, errors = 0, []
     daily_backup()
     with get_db() as db:
@@ -709,6 +717,8 @@ def import_csv():
             st = str(data.get("status", "owned")).strip().lower()
             data["status"] = st if st in STATUSES else "owned"
             try:
+                if data.get("district") and canonical_district(data["district"]) is None:
+                    data["notes"] = (str(data.get("notes") or "") + f" District: {data.pop('district')}").strip()
                 _insert(db, clean_item(data))
                 added += 1
             except BadRequest as e:

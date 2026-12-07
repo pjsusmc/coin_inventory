@@ -380,11 +380,13 @@ const TREE_FIELDS = {
   type: { label: "Type", get: i => CAT_LABEL[i.category],
           order: () => state.config.categories.map(c => CAT_LABEL[c]) },
   metal: { label: "Metal", get: metalGroup, order: () => METAL_ORDER },
-  denomination: { label: "Denomination", get: i => i.denomination, rename: true },
+  denomination: { label: "Denomination", get: i => i.denomination, rename: true, value: faceValue },
   series: { label: "Series / type", get: i => i.series, rename: true },
   decade: { label: "Decade", get: i => /^\d{4}/.test(i.year || "") ? i.year.slice(0, 3) + "0s" : "", numeric: true },
   year: { label: "Year", get: i => i.year, numeric: true },
   mint_mark: { label: "Mint mark", get: i => i.mint_mark, rename: true },
+  district: { label: "Fed district", get: i => i.category === "banknote" ? i.district : "",
+              order: () => state.config.districts },
   strike: { label: "Strike", get: i => i.category === "banknote" ? "" : i.strike,
             order: () => state.config.strikes },
   grading_service: { label: "Grading service", get: i => i.grading_service, rename: true },
@@ -398,6 +400,7 @@ const TREE_PRESETS = [
   ["metal,country,type", "Metal › Country › Type"],
   ["metal,type,denomination", "Metal › Type › Denomination"],
   ["type,country,denomination", "Type › Country › Denomination"],
+  ["type,district,denomination", "Type › Fed district › Denomination"],
   ["storage_location,type", "Storage location › Type"],
   ["decade,year", "Decade › Year"],
   ["strike,country", "Strike › Country"],
@@ -417,8 +420,32 @@ function saveOpen(set) {
   try { localStorage.setItem(treeOpenKey(), JSON.stringify([...set].slice(-500))); } catch {}
 }
 
+// "1 Cent" → 0.01, "25 Cents" → 0.25, "Half Dollar" → 0.5, "$20" / "20 Dollars" → 20; null if unknown.
+function faceValue(label) {
+  const t = String(label).toLowerCase().replace(/,/g, "");
+  const n = parseFloat((t.match(/\d+(\.\d+)?/) || [])[0]);
+  const qty = isNaN(n) ? (/half/.test(t) ? 0.5 : /quarter/.test(t) ? 0.25 : 1) : n;
+  if (/cent|penny|pennies|¢/.test(t)) return qty / 100;
+  if (/dime/.test(t)) return qty * 0.1;
+  if (/nickel/.test(t)) return qty * 0.05;
+  if (/quarter/.test(t) && !/dollar/.test(t)) return qty * 0.25;
+  if (/half dollar/.test(t)) return isNaN(n) ? 0.5 : qty * 0.5;
+  if (/dollar|\$/.test(t)) return qty;
+  return null;
+}
+
 function sortLabels(field, labels) {
   const f = TREE_FIELDS[field];
+  if (f.value) {
+    return labels.sort((a, b) => {
+      if (a === NOT_SET) return 1;
+      if (b === NOT_SET) return -1;
+      const va = f.value(a), vb = f.value(b);
+      if (va != null && vb != null && va !== vb) return va - vb;
+      if ((va == null) !== (vb == null)) return va == null ? 1 : -1;
+      return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+    });
+  }
   const order = f.order ? f.order() : null;
   return labels.sort((a, b) => {
     if (a === NOT_SET) return 1;
@@ -544,7 +571,9 @@ function branchHtml(node, kidsOf, open, forceOpen, ancestors = []) {
 function renderTree(items, box) {
   const L = state.list;
   const levels = treeLevels();
-  const nestSets = !levels.includes("metal");
+  // Coins in a set show inside the set unless switched off (always off for metal groupings).
+  const byMetal = levels.includes("metal");
+  const nestSets = !byMetal && L.treeNest !== false;
   const byId = treePrepare(items);
   const { root, kidsOf } = buildTree(items, levels, nestSets, byId);
   const open = loadOpen();
@@ -561,12 +590,14 @@ function renderTree(items, box) {
       </select>
       <button class="btn small" id="expandall">Expand all</button>
       <button class="btn small" id="collapseall">Collapse</button>
+      ${byMetal ? "" : `<label class="tcheck"><input type="checkbox" id="nestsets" ${nestSets ? "checked" : ""}> Show coins inside their sets</label>`}
     </div>
     ${custom ? `<div class="treebar custom">
       ${[0, 1, 2].map(n => `<select data-level="${n}" aria-label="Level ${n + 1}">
         ${n ? `<option value="">— none —</option>` : ""}${fieldOpts(levels[n])}</select>`).join(`<span class="muted">›</span>`)}
     </div>` : ""}
-    ${!nestSets ? `<p class="muted tnote">Grouped by metal, so coins in sets are shown with their metal rather than inside their set.</p>` : ""}
+    ${byMetal ? `<p class="muted tnote">Grouped by metal, so coins in sets are shown with their metal rather than inside their set.</p>`
+      : !nestSets ? `<p class="muted tnote">Coins from sets are grouped with your other coins; sets are listed under Sets.</p>` : ""}
     <div class="tree">${root.branches.map(b => branchHtml(b, kidsOf, open, filtering)).join("")}</div>`;
 
   $("#grouping").addEventListener("change", e => {
@@ -581,6 +612,11 @@ function renderTree(items, box) {
     localStorage.setItem("listPrefs", JSON.stringify(L));
     renderTree(items, box);
   }));
+  $("#nestsets")?.addEventListener("change", e => {
+    L.treeNest = e.target.checked;
+    localStorage.setItem("listPrefs", JSON.stringify(L));
+    renderTree(items, box);
+  });
   $("#expandall").addEventListener("click", () => {
     $$("[data-toggle]", box).forEach(b => open.add(b.dataset.toggle));
     saveOpen(open); renderTree(items, box);
@@ -615,7 +651,7 @@ const FACTS = [
   ["category", "Type", v => CAT_ONE[v]], ["status", "Status", v => STATUS_LABEL[v]],
   ["country", "Country"], ["denomination", "Denomination"], ["year", "Year"], ["mint_mark", "Mint mark"],
   ["series", "Series / type"], ["variety", "Variety / error"], ["catalog_number", "Catalog #"],
-  ["serial_number", "Serial #"], ["signatures", "Signatures"],
+  ["district", "Federal Reserve district"], ["serial_number", "Serial #"], ["signatures", "Signatures"],
   ["composition", "Composition"], ["weight_g", "Weight", v => weightText(v)],
   ["strike", "Strike / finish"], ["grade", "Grade"], ["grading_service", "Grading service"], ["cert_number", "Cert #"],
   ["quantity", "Quantity"], ["purchase_date", "Purchased"], ["purchase_source", "Bought from"],
@@ -771,7 +807,8 @@ const FORM = [
     ["catalog_number", "Catalog #", "text", { ph: "KM#, Red Book #…", notePh: "Pick #, Friedberg #…" }],
   ]],
   ["Paper money", [
-    ["serial_number", "Serial number", "text", { cats: ["banknote"] }],
+    ["district", "Federal Reserve district", "district", { cats: ["banknote"] }],
+    ["serial_number", "Serial number", "text", { cats: ["banknote"], ph: "e.g. B12345678C" }],
     ["signatures", "Signatures", "text", { cats: ["banknote"] }],
   ], ["banknote"]],
   ["Material", [
@@ -834,6 +871,12 @@ async function renderForm(id, params = new URLSearchParams()) {
     else if (type === "preset") ctl = `<select id="f-preset"><option value="">Choose to fill weight and metal content…</option>
         ${PRESETS.map(([g, list], gi) => `<optgroup label="${esc(g)}">${list.map((p, pi) =>
           `<option value="${gi}:${pi}">${esc(p[0])}</option>`).join("")}</optgroup>`).join("")}</select>`;
+    else if (type === "district") {
+      const list = [...state.config.districts];
+      if (v && !list.includes(v)) list.push(v);
+      ctl = `<select name="district" id="f-district"><option value="">— none (not a Federal Reserve Note) —</option>
+        ${list.map(x => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`;
+    }
     else if (type === "strike") {
       const list = [...state.config.strikes];
       if (v && !list.includes(v)) list.push(v);
@@ -891,7 +934,7 @@ async function renderForm(id, params = new URLSearchParams()) {
     $('[data-field="set_id"]', form).style.display = cat === "set" ? "none" : "";
     const isNote = cat === "banknote";
     const setLabel = (f, a, b) => { $(`[data-field="${f}"] label`, form).textContent = isNote ? b : a; };
-    setLabel("mint_mark", "Mint mark", "Block / district letter");
+    setLabel("mint_mark", "Mint mark", "Block letters (optional)");
     setLabel("series", "Series / type", "Series / note type");
     setLabel("composition", "Composition", "Paper / polymer");
     $("#f-catalog_number").placeholder = isNote ? "Pick #, Friedberg #…" : "KM#, Red Book #…";
