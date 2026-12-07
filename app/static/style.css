@@ -329,6 +329,7 @@ button.caret { background: none; border: 0; cursor: pointer; padding: 8px 0; fon
 }
 
 /* weight with units */
-.weightrow { display: grid; grid-template-columns: 1fr 140px; gap: 8px; }
+.weightrow { display: grid; grid-template-columns: minmax(150px, 240px) 160px; gap: 8px; }
+@media (max-width: 520px) { .weightrow { grid-template-columns: 1fr 140px; } }
 .weighthint { display: block; margin-top: 4px; font-size: .82rem; }
 input.invalid { outline: 2px solid var(--danger); outline-offset: -1px; }

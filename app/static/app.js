@@ -776,7 +776,7 @@ const FORM = [
   ], ["banknote"]],
   ["Material", [
     ["preset", "Quick fill from a common coin or bar", "preset", { wide: 1, cats: ["coin", "bullion", "token", "medal", "set", "other"] }],
-    ["weight_g", "Weight (whole coin)", "weight", { cats: ["coin", "bullion", "token", "medal", "set", "other"] }],
+    ["weight_g", "Weight (whole coin)", "weight", { wide: 1, cats: ["coin", "bullion", "token", "medal", "set", "other"] }],
     ["metals", "Metal content", "metals", { wide: 1, cats: ["coin", "bullion", "token", "medal", "set", "other"] }],
     ["composition", "Composition (filled in from metal content)", "list", { wide: 1, notLabel: "Paper / polymer" }],
   ]],
