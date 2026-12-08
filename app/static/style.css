@@ -344,3 +344,6 @@ input.invalid { outline: 2px solid var(--danger); outline-offset: -1px; }
   .listcontrols.stuck { box-shadow: 0 8px 12px -10px rgba(0, 0, 0, .45); border-bottom: 1px solid var(--line); }
   .listcontrols .treebar { margin-bottom: 8px; }
 }
+
+/* paper money photos are wide: show the whole note instead of a square crop */
+.card .thumb img.wide, .tthumb img.wide { object-fit: contain; }

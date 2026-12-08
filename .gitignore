@@ -4,6 +4,8 @@ data/
 *.db-journal
 photos/
 backups/
+tools/note_photos.zip
+cleanup_preview.txt
 
 # Local settings (may contain your password)
 .env

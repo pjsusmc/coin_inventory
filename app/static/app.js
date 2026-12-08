@@ -369,7 +369,7 @@ function card(it) {
   const g = gradeText(it);
   const total = it.current_value != null ? it.current_value * (it.quantity || 1) : null;
   return `<a class="card" href="#/item/${it.id}">
-    <div class="thumb">${it.cover ? `<img loading="lazy" src="${esc(it.cover)}" alt="">` : placeholder}</div>
+    <div class="thumb">${it.cover ? `<img loading="lazy" src="${esc(it.cover)}" alt=""${it.category === "banknote" ? ' class="wide"' : ""}>` : placeholder}</div>
     <div class="body">
       <div class="title">${esc(it.title)}</div>
       <div class="meta">${esc(itemSubtitle(it))}</div>
@@ -559,7 +559,7 @@ function leafRow(i, depth, kidsOf, open, forceOpen, ancestors = []) {
   return `<div class="tleaf" style="--d:${depth}">
       ${kids.length ? `<button class="caret ${isOpen ? "open" : ""}" data-toggle="set:${i.id}" aria-label="Show pieces">▸</button>` : `<span class="caret-sp"></span>`}
       <a class="tleaf-link" href="#/item/${i.id}">
-        <span class="tthumb">${i.cover ? `<img loading="lazy" src="${esc(i.cover)}" alt="">` : `<img class="ph" src="/icon.svg" alt="">`}</span>
+        <span class="tthumb">${i.cover ? `<img loading="lazy" src="${esc(i.cover)}" alt=""${i.category === "banknote" ? ' class="wide"' : ""}>` : `<img class="ph" src="/icon.svg" alt="">`}</span>
         <span class="tlabel" title="${esc(i.title)}">${esc(shortTitle(i.title, ancestors))}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ""}
           ${sub ? `<small>${esc(sub)}</small>` : ""}
           ${g || (i.strike && i.strike !== "Business strike") ? `<small class="mob-only">${esc([g, i.strike !== "Business strike" ? i.strike : ""].filter(Boolean).join(" · "))}</small>` : ""}</span>
