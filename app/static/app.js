@@ -254,11 +254,22 @@ async function route() {
 }
 window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
 
+// The Collection page's controls stay pinned under the top bar on wide screens.
+function syncTopbar() {
+  document.documentElement.style.setProperty("--topbar-h", $(".topbar").offsetHeight + "px");
+}
+window.addEventListener("resize", syncTopbar);
+window.addEventListener("scroll", () => {
+  const c = $("#listcontrols");
+  if (c) c.classList.toggle("stuck", window.scrollY > 8);
+}, { passive: true });
+
 /* ---------------- list ---------------- */
 async function renderList() {
   const L = state.list;
   const cats = state.config.categories;
   view.innerHTML = `
+    <div class="listcontrols" id="listcontrols">
     <div class="toolbar">
       <div class="search"><input id="q" type="search" placeholder="Search year, country, variety, cert #, notes…" value="${esc(L.q)}"></div>
       <select id="sort" aria-label="Sort">
@@ -283,6 +294,8 @@ async function renderList() {
       </div>
     </div>
     <a class="spotline" id="spotline" href="#/stats"></a>
+    <div id="treeslot"></div>
+    </div>
     <div id="results"><div class="loading">Loading…</div></div>
     <div class="desktop-only" style="margin-top:18px"><a class="btn primary" href="#/new">+ Add item</a></div>`;
 
@@ -341,6 +354,7 @@ async function loadResults() {
   }
   const entries = items.filter(i => !i.via_set).length;
   $("#sumline").textContent = `${num(entries)} entries · ${num(pieces)} pieces · ${money(value, { whole: true })} est. value`;
+  if (L.view !== "tree" || !items.length) { const sl = $("#treeslot"); if (sl) sl.innerHTML = ""; }
   if (!items.length) {
     box.innerHTML = `<div class="empty"><img src="/icon.svg" alt="">
       ${L.q || L.category || L.strike ? "Nothing matches those filters." : "Your collection is empty. Add your first coin, note or set."}
@@ -590,7 +604,8 @@ function renderTree(items, box) {
   const custom = L.treeCustom || !TREE_PRESETS.some(([v]) => v === levels.join(","));
   const fieldOpts = sel => Object.entries(TREE_FIELDS).map(([k, f]) =>
     `<option value="${k}" ${k === sel ? "selected" : ""}>${f.label}</option>`).join("");
-  box.innerHTML = `
+  const slot = $("#treeslot");
+  slot.innerHTML = `
     <div class="treebar">
       <select id="grouping" aria-label="Group by">
         ${TREE_PRESETS.map(([v, l]) => `<option value="${v}" ${!custom && v === levels.join(",") ? "selected" : ""}>${l}</option>`).join("")}
@@ -603,7 +618,8 @@ function renderTree(items, box) {
     ${custom ? `<div class="treebar custom">
       ${[0, 1, 2].map(n => `<select data-level="${n}" aria-label="Level ${n + 1}">
         ${n ? `<option value="">— none —</option>` : ""}${fieldOpts(levels[n])}</select>`).join(`<span class="muted">›</span>`)}
-    </div>` : ""}
+    </div>` : ""}`;
+  box.innerHTML = `
     ${byMetal ? `<p class="muted tnote">Grouped by metal, so coins in sets are shown with their metal rather than inside their set.</p>`
       : !nestSets ? `<p class="muted tnote">Coins from sets are grouped with your other coins; sets are listed under Sets.</p>` : ""}
     <div class="tree">${root.branches.map(b => branchHtml(b, kidsOf, open, filtering)).join("")}</div>`;
@@ -614,8 +630,8 @@ function renderTree(items, box) {
     localStorage.setItem("listPrefs", JSON.stringify(L));
     renderTree(items, box);
   });
-  $$("[data-level]", box).forEach(s => s.addEventListener("change", () => {
-    const picked = $$("[data-level]", box).map(x => x.value).filter(Boolean);
+  $$("[data-level]", slot).forEach(s => s.addEventListener("change", () => {
+    const picked = $$("[data-level]", slot).map(x => x.value).filter(Boolean);
     L.treeLevels = [...new Set(picked)].join(",");
     localStorage.setItem("listPrefs", JSON.stringify(L));
     renderTree(items, box);
@@ -1281,6 +1297,7 @@ async function renderSettings() {
 (async function start() {
   try { state.config = await api("/api/config"); }
   catch (e) { view.innerHTML = `<div class="empty">Can't reach the server: ${esc(e.message)}</div>`; return; }
+  syncTopbar();
   route();
   if ("serviceWorker" in navigator && window.isSecureContext) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});

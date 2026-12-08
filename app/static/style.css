@@ -336,3 +336,11 @@ button.caret { background: none; border: 0; cursor: pointer; padding: 8px 0; fon
 input.invalid { outline: 2px solid var(--danger); outline-offset: -1px; }
 .tcheck { display: inline-flex; align-items: center; gap: 6px; font-size: .88rem; color: var(--muted); cursor: pointer; margin: 0 0 0 4px; font-weight: 500; }
 .tcheck input { width: auto; margin: 0; }
+
+/* Collection controls pinned under the top bar on wider screens */
+@media (min-width: 721px) {
+  .listcontrols { position: sticky; top: var(--topbar-h, 58px); z-index: 15; background: var(--bg);
+    margin: -18px -18px 0; padding: 18px 18px 4px; transition: box-shadow .15s; }
+  .listcontrols.stuck { box-shadow: 0 8px 12px -10px rgba(0, 0, 0, .45); border-bottom: 1px solid var(--line); }
+  .listcontrols .treebar { margin-bottom: 8px; }
+}
