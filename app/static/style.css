@@ -347,3 +347,9 @@ input.invalid { outline: 2px solid var(--danger); outline-offset: -1px; }
 
 /* paper money photos are wide: show the whole note instead of a square crop */
 .card .thumb img.wide, .tthumb img.wide { object-fit: contain; }
+
+/* previous / next on the item page */
+.itemnav { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
+.itemnav .crumb { margin: 0; }
+.navpos { font-size: .85rem; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .itemnav .spacer { flex-basis: 100%; } .navpos { margin-right: auto; } }

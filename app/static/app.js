@@ -362,6 +362,7 @@ async function loadResults() {
     return;
   }
   if (L.view === "tree") return renderTree(items, box);
+  setNav(items.filter(i => !i.via_set).map(i => i.id));
   box.innerHTML = `<div class="grid ${L.view === "grid" ? "force-grid" : "list"}">${items.map(card).join("")}</div>`;
 }
 
@@ -624,6 +625,8 @@ function renderTree(items, box) {
       : !nestSets ? `<p class="muted tnote">Coins from sets are grouped with your other coins; sets are listed under Sets.</p>` : ""}
     <div class="tree">${root.branches.map(b => branchHtml(b, kidsOf, open, filtering)).join("")}</div>`;
 
+  setNav($$(".tleaf-link", box).map(a => +a.getAttribute("href").split("/").pop()));
+
   $("#grouping").addEventListener("change", e => {
     L.treeCustom = e.target.value === "custom";   // custom starts from the current levels
     if (!L.treeCustom) L.treeLevels = e.target.value;
@@ -670,6 +673,34 @@ function renderTree(items, box) {
   }));
 }
 
+/* ---------------- previous / next ---------------- */
+// The Collection page remembers the order it showed; item pages step through it.
+function setNav(ids) {
+  try { sessionStorage.setItem("navIds", JSON.stringify([...new Set(ids)])); } catch {}
+}
+async function navIds(id) {
+  let ids = [];
+  try { ids = JSON.parse(sessionStorage.getItem("navIds") || "[]"); } catch {}
+  if (ids.includes(id)) return ids;
+  // Opened directly (bookmark, new tab…): use the Collection's current filters and sort.
+  const L = state.list, p = new URLSearchParams();
+  for (const k of ["q", "category", "status", "strike", "sort", "dir"]) if (L[k]) p.set(k, L[k]);
+  try {
+    ids = (await api("/api/items?" + p)).map(i => i.id);
+    if (!ids.includes(id)) ids = (await api("/api/items?sort=" + (L.sort || "updated_at") + "&dir=" + (L.dir || "desc"))).map(i => i.id);
+  } catch { return []; }
+  setNav(ids);
+  return ids;
+}
+function goItem(id) { location.replace(`#/item/${id}`); }   // replace: Back still returns to the list
+document.addEventListener("keydown", e => {
+  if (!location.hash.startsWith("#/item/") || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
+  if (document.querySelector(".lightbox")) return;
+  const btn = e.key === "ArrowLeft" ? $("#navprev") : e.key === "ArrowRight" ? $("#navnext") : null;
+  if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+});
+
 /* ---------------- detail ---------------- */
 const FACTS = [
   ["category", "Type", v => CAT_ONE[v]], ["status", "Status", v => STATUS_LABEL[v]],
@@ -705,7 +736,13 @@ async function renderDetail(id) {
     `Spot price${it.melt_premium_pct ? ` + ${it.melt_premium_pct}% premium` : ""} (updates automatically)`]);
 
   view.innerHTML = `
-    ${it.set_id ? `<a class="crumb" href="#/item/${it.set_id}">← Part of ${esc(it.set_title || "set")}</a>` : `<a class="crumb" href="#/">← Collection</a>`}
+    <div class="itemnav">
+      ${it.set_id ? `<a class="crumb" href="#/item/${it.set_id}">← Part of ${esc(it.set_title || "set")}</a>` : `<a class="crumb" href="#/">← Collection</a>`}
+      <span class="spacer"></span>
+      <span class="navpos muted" id="navpos"></span>
+      <button class="btn small" id="navprev" disabled title="Previous (← key)">‹ Previous</button>
+      <button class="btn small" id="navnext" disabled title="Next (→ key)">Next ›</button>
+    </div>
     <h1>${esc(it.title)}</h1>
     <div class="detail">
       <div class="gallery">
@@ -745,6 +782,16 @@ async function renderDetail(id) {
         </div>
       </div>
     </div>`;
+
+  navIds(id).then(ids => {
+    const n = ids.indexOf(id);
+    if (n < 0 || !$("#navprev")) return;
+    $("#navpos").textContent = `${n + 1} of ${ids.length}`;
+    const prev = $("#navprev"), next = $("#navnext");
+    prev.disabled = n === 0; next.disabled = n === ids.length - 1;
+    prev.onclick = () => goItem(ids[n - 1]);
+    next.onclick = () => goItem(ids[n + 1]);
+  });
 
   let photos = it.photos, current = 0;
   function drawPhotos() {
