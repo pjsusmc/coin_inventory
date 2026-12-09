@@ -6,6 +6,8 @@ matching notes in the inventory, matched by serial number.
     Attach the photos:
         .venv\\Scripts\\python.exe tools\\attach_note_photos.py --apply
 
+A different zip:  ... attach_note_photos.py --zip tools\\note_photos_2.zip [--apply]
+
 Close the Coin Inventory server window first, and import bills-to-import.csv
 before running this (the notes must exist). The photos come from
 tools\\note_photos.zip; each file is named after the note's serial number
@@ -60,10 +62,14 @@ def save_photo(data):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true", help="attach the photos (default: preview only)")
+    ap.add_argument("--zip", default=str(ZIP), help="zip of photos (default: tools\\note_photos.zip)")
     args = ap.parse_args()
+    zip_path = Path(args.zip)
+    if not zip_path.is_absolute() and not zip_path.exists():
+        zip_path = Path(__file__).resolve().parent / zip_path.name
 
-    if not ZIP.exists():
-        sys.exit(f"Can't find {ZIP}")
+    if not zip_path.exists():
+        sys.exit(f"Can't find {zip_path}")
     if not config.DB_PATH.exists():
         sys.exit(f"No database at {config.DB_PATH}")
     if args.apply and server_running():
@@ -71,7 +77,7 @@ def main():
 
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
-    z = zipfile.ZipFile(ZIP)
+    z = zipfile.ZipFile(zip_path)
     files = sorted(n for n in z.namelist() if n.lower().endswith(".jpg"))
 
     plan, missing, has_photo = [], [], []
