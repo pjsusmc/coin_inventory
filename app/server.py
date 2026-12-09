@@ -230,7 +230,10 @@ def list_items():
     if request.args.get("set_id"):
         where.append("i.set_id = ?")
         params.append(int(request.args["set_id"]))
-    if q:
+    if q[:1] == "#" and q[1:].isdigit():      # "#28" -> exactly item 28
+        where.append("i.id = ?")
+        params.append(int(q[1:]))
+    elif q:
         like = f"%{q}%"
         cols = ["title", "country", "denomination", "year", "mint_mark",
                 "variety", "series", "catalog_number", "serial_number", "district",

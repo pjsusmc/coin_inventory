@@ -271,7 +271,7 @@ async function renderList() {
   view.innerHTML = `
     <div class="listcontrols" id="listcontrols">
     <div class="toolbar">
-      <div class="search"><input id="q" type="search" placeholder="Search year, country, variety, cert #, notes…" value="${esc(L.q)}"></div>
+      <div class="search"><input id="q" type="search" placeholder="Search year, country, variety, notes, or #28 for item 28…" value="${esc(L.q)}"></div>
       <select id="sort" aria-label="Sort">
         ${[["updated_at","Recently changed"],["created_at","Recently added"],["year","Year"],["title","Name"],
            ["country","Country"],["denomination","Denomination"],["current_value","Value"],["purchase_price","Cost"],
@@ -372,7 +372,7 @@ function card(it) {
   return `<a class="card" href="#/item/${it.id}">
     <div class="thumb">${it.cover ? `<img loading="lazy" src="${esc(it.cover)}" alt=""${it.category === "banknote" ? ' class="wide"' : ""}>` : placeholder}</div>
     <div class="body">
-      <div class="title">${esc(it.title)}</div>
+      <div class="title"><span class="idtag">#${it.id}</span> ${esc(it.title)}</div>
       <div class="meta">${esc(itemSubtitle(it))}</div>
       <div class="meta">${esc([it.variety, it.set_title ? "in " + it.set_title : "",
         it.category === "set" && it.piece_count ? it.piece_count + " pieces" : ""].filter(Boolean).join(" · "))}</div>
@@ -561,7 +561,7 @@ function leafRow(i, depth, kidsOf, open, forceOpen, ancestors = []) {
       ${kids.length ? `<button class="caret ${isOpen ? "open" : ""}" data-toggle="set:${i.id}" aria-label="Show pieces">▸</button>` : `<span class="caret-sp"></span>`}
       <a class="tleaf-link" href="#/item/${i.id}">
         <span class="tthumb">${i.cover ? `<img loading="lazy" src="${esc(i.cover)}" alt=""${i.category === "banknote" ? ' class="wide"' : ""}>` : `<img class="ph" src="/icon.svg" alt="">`}</span>
-        <span class="tlabel" title="${esc(i.title)}">${esc(shortTitle(i.title, ancestors))}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ""}
+        <span class="tlabel" title="#${i.id} ${esc(i.title)}"><span class="idtag">#${i.id}</span> ${esc(shortTitle(i.title, ancestors))}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ""}
           ${sub ? `<small>${esc(sub)}</small>` : ""}
           ${g || (i.strike && i.strike !== "Business strike") ? `<small class="mob-only">${esc([g, i.strike !== "Business strike" ? i.strike : ""].filter(Boolean).join(" · "))}</small>` : ""}</span>
         <span class="tbadges">${i.strike && i.strike !== "Business strike" ? `<span class="badge strike">${esc(i.strike)}</span>` : ""}${g ? `<span class="badge">${esc(g)}</span>` : ""}</span>
@@ -743,7 +743,7 @@ async function renderDetail(id) {
       <button class="btn small" id="navprev" disabled title="Previous (← key)">‹ Previous</button>
       <button class="btn small" id="navnext" disabled title="Next (→ key)">Next ›</button>
     </div>
-    <h1>${esc(it.title)}</h1>
+    <h1><span class="idtag">#${it.id}</span> ${esc(it.title)}</h1>
     <div class="detail">
       <div class="gallery">
         <div class="main" id="mainphoto"></div>
@@ -770,7 +770,7 @@ async function renderDetail(id) {
         ${it.category === "set" ? `
           <h2>Pieces in this set (${it.pieces.length})</h2>
           <div class="facts pieces">${it.pieces.map(p => `<a href="#/item/${p.id}">
-            <span>${esc(p.title)}${p.grade ? ` <span class="badge">${esc(p.grade)}</span>` : ""}</span>
+            <span><span class="idtag">#${p.id}</span> ${esc(p.title)}${p.grade ? ` <span class="badge">${esc(p.grade)}</span>` : ""}</span>
             <span class="value">${p.current_value != null ? money(p.current_value * (p.quantity || 1)) : ""}</span></a>`).join("")
             || `<div style="padding:12px 14px;color:var(--muted)">No pieces listed yet. Add them if you want to track each one.</div>`}</div>
           <div style="margin-top:10px"><a class="btn small" href="#/new?set=${it.id}">+ Add piece to this set</a></div>` : ""}
@@ -959,7 +959,7 @@ async function renderForm(id, params = new URLSearchParams()) {
         <option value="melt" ${v === "melt" ? "selected" : ""}>Follow spot price (melt + premium)</option></select>`;
     else if (type === "meltpreview") return `<div class="field wide melt-preview" id="meltpreview"></div>`;
     else if (type === "set") ctl = `<select name="set_id" id="f-set_id"><option value="">— none —</option>
-        ${opts.sets.filter(s => s.id !== id).map(s => `<option value="${s.id}" ${+v === s.id ? "selected" : ""}>${esc(s.title)}</option>`).join("")}</select>`;
+        ${opts.sets.filter(s => s.id !== id).map(s => `<option value="${s.id}" ${+v === s.id ? "selected" : ""}>#${s.id} ${esc(s.title)}</option>`).join("")}</select>`;
     else ctl = `<input name="${f}" id="f-${f}" type="${type === "list" ? "text" : type}" value="${esc(v)}"
         ${type === "list" ? `list="dl-${f}" autocomplete="off"` : ""}
         ${o.ph ? `placeholder="${esc(o.ph)}"` : ""} ${o.step ? `step="${o.step}"` : ""} ${o.min ? `min="${o.min}"` : ""}
@@ -970,7 +970,7 @@ async function renderForm(id, params = new URLSearchParams()) {
 
   view.innerHTML = `
     <a class="crumb" href="${id ? `#/item/${id}` : "#/"}">← ${id ? "Back to item" : "Collection"}</a>
-    <h1>${id ? "Edit " + esc(it.title) : "Add to collection"}</h1>
+    <h1>${id ? `Edit <span class="idtag">#${id}</span> ` + esc(it.title) : "Add to collection"}</h1>
     <form class="form" id="form" autocomplete="off">
       <div class="seg" role="radiogroup" aria-label="Type">
         ${state.config.categories.map(c => `<label><input type="radio" name="category" value="${c}" ${it.category === c ? "checked" : ""}><span>${CAT_ONE[c]}</span></label>`).join("")}

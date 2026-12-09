@@ -353,3 +353,5 @@ input.invalid { outline: 2px solid var(--danger); outline-offset: -1px; }
 .itemnav .crumb { margin: 0; }
 .navpos { font-size: .85rem; font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) { .itemnav .spacer { flex-basis: 100%; } .navpos { margin-right: auto; } }
+.idtag { color: var(--muted); font-weight: 500; font-size: .82em; font-variant-numeric: tabular-nums; margin-right: .15em; }
+h1 .idtag { font-size: .7em; }
